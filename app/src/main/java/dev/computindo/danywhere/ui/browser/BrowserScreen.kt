@@ -294,10 +294,10 @@ fun BrowserScreen(
                                                     fallbackUserAgent = userAgent,
                                                     fallbackReferer = currentUrlRef.get(),
                                                     cookieHeader = runCatching { cm.getCookie(reqUrl) }.getOrNull(),
-                                                    )
-                                                    if (added != null) {
+                                                )
+                                                if (added != null) {
                                                     post { onStreamsChanged() }
-                                                    }
+                                                }
                                             }
                                             return super.shouldInterceptRequest(request)
                                         }
