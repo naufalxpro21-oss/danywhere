@@ -1,0 +1,118 @@
+package dev.computindo.danywhere.sniffer
+
+import java.net.URI
+
+data class DetectedStream(
+    val url: String,
+    val canonicalKey: String,
+    val isHls: Boolean,
+    val qualityHint: String,
+    val host: String,
+    val headers: Map<String, String>,
+    val detectedAtMs: Long = System.currentTimeMillis(),
+)
+
+/**
+ * Thread-safe stream detector & deduplicator for WebView shouldInterceptRequest
+ * and ServiceWorkerController (REQ-019).
+ */
+class StreamDetector {
+    private val lock = Any()
+    private val streams = linkedMapOf<String, DetectedStream>()
+
+    fun clear() {
+        synchronized(lock) {
+            streams.clear()
+        }
+    }
+
+    fun listStreams(): List<DetectedStream> = synchronized(lock) {
+        streams.values.toList()
+    }
+
+    fun count(): Int = synchronized(lock) {
+        streams.size
+    }
+
+    /**
+     * Inspects a network request URL and headers.
+     * Captures `.m3u8` / `.mp4` streams while rejecting segments (`.ts`, `.m4s`, `.key`, etc.).
+     * Returns the newly recorded [DetectedStream], or null if ignored/duplicate.
+     */
+    fun inspect(
+        url: String,
+        requestHeaders: Map<String, String> = emptyMap(),
+        fallbackUserAgent: String? = null,
+        fallbackReferer: String? = null,
+        cookieHeader: String? = null,
+    ): DetectedStream? {
+        if (!isCandidateMediaUrl(url)) return null
+
+        val canonical = canonicalKey(url)
+        val mergedHeaders = linkedMapOf<String, String>()
+        CurlParser.stripAcceptEncoding(requestHeaders).forEach { (k, v) ->
+            if (v.isNotBlank()) mergedHeaders[k] = v
+        }
+        if (mergedHeaders.keys.none { it.equals("user-agent", ignoreCase = true) } && !fallbackUserAgent.isNullOrBlank()) {
+            mergedHeaders["User-Agent"] = fallbackUserAgent
+        }
+        if (mergedHeaders.keys.none { it.equals("referer", ignoreCase = true) } && !fallbackReferer.isNullOrBlank()) {
+            mergedHeaders["Referer"] = fallbackReferer
+        }
+        if (mergedHeaders.keys.none { it.equals("cookie", ignoreCase = true) } && !cookieHeader.isNullOrBlank()) {
+            mergedHeaders["Cookie"] = cookieHeader
+        }
+
+        val isHls = url.contains(".m3u8", ignoreCase = true)
+        val host = runCatching { URI(url).host.orEmpty() }.getOrDefault("")
+        val quality = extractQualityHint(url)
+
+        val stream = DetectedStream(
+            url = url,
+            canonicalKey = canonical,
+            isHls = isHls,
+            qualityHint = quality,
+            host = host,
+            headers = mergedHeaders,
+        )
+
+        synchronized(lock) {
+            if (streams.containsKey(canonical)) return null
+            streams[canonical] = stream
+            return stream
+        }
+    }
+
+    companion object {
+        private val IGNORED_EXTENSIONS = listOf(
+            ".ts", ".m4s", ".key", ".jpg", ".jpeg", ".png", ".webp", ".gif",
+            ".svg", ".css", ".js", ".woff", ".woff2", ".ico", ".json", ".vtt",
+        )
+        private val QUALITY_REGEX = Regex("""(?<!\d)(2160|1440|1080|720|480|360)p?(?!\d)""")
+
+        fun isCandidateMediaUrl(url: String): Boolean {
+            if (!url.startsWith("http://", ignoreCase = true) && !url.startsWith("https://", ignoreCase = true)) {
+                return false
+            }
+            val pathOnly = url.substringBefore('?').substringBefore('#').lowercase()
+            if (IGNORED_EXTENSIONS.any { pathOnly.endsWith(it) }) return false
+            return pathOnly.endsWith(".m3u8") ||
+                pathOnly.endsWith(".mp4") ||
+                url.contains(".m3u8?", ignoreCase = true) ||
+                url.contains(".mp4?", ignoreCase = true)
+        }
+
+        fun canonicalKey(url: String): String {
+            // Deduplicate by scheme + host + path so token refreshes don't spam duplicates.
+            return runCatching {
+                val uri = URI(url)
+                "${uri.scheme?.lowercase()}://${uri.host?.lowercase()}${uri.path}"
+            }.getOrDefault(url.substringBefore('?').lowercase())
+        }
+
+        private fun extractQualityHint(url: String): String {
+            val match = QUALITY_REGEX.find(url)?.groupValues?.getOrNull(1)
+            return if (match != null) "${match}p" else if (url.contains(".m3u8", ignoreCase = true)) "HLS" else "MP4"
+        }
+    }
+}

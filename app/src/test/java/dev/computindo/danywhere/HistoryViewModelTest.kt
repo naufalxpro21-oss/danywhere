@@ -1,0 +1,78 @@
+package dev.computindo.danywhere
+
+import dev.computindo.danywhere.data.db.DownloadJobDao
+import dev.computindo.danywhere.data.db.DownloadJobEntity
+import dev.computindo.danywhere.data.db.JobStatus
+import dev.computindo.danywhere.data.db.TranscriptDao
+import dev.computindo.danywhere.data.db.TranscriptEntity
+import dev.computindo.danywhere.data.repository.DanywhereRepository
+import dev.computindo.danywhere.ui.history.HistoryViewModel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Test
+
+private class InMemoryDownloadDao : DownloadJobDao {
+    private val map = MutableStateFlow<Map<String, DownloadJobEntity>>(emptyMap())
+    override fun observeAll(): Flow<List<DownloadJobEntity>> =
+        map.map { it.values.sortedByDescending { j -> j.updatedAtMs } }
+    override fun observeActive(): Flow<List<DownloadJobEntity>> =
+        map.map { it.values.filter { j -> j.status == JobStatus.QUEUED || j.status == JobStatus.RUNNING } }
+    override fun searchByTitle(query: String): Flow<List<DownloadJobEntity>> =
+        map.map { it.values.filter { j -> j.title.contains(query, ignoreCase = true) } }
+    override suspend fun getById(id: String): DownloadJobEntity? = map.value[id]
+    override suspend fun upsert(job: DownloadJobEntity) { map.value = map.value + (job.id to job) }
+    override suspend fun updateProgress(
+        id: String,
+        status: JobStatus,
+        progress: Int,
+        downloadedBytes: Long,
+        error: String?,
+        updatedAtMs: Long,
+    ) {
+        val existing = map.value[id] ?: return
+        map.value = map.value + (id to existing.copy(status = status, progressPercent = progress, downloadedBytes = downloadedBytes, errorMessage = error, updatedAtMs = updatedAtMs))
+    }
+    override suspend fun deleteById(id: String) { map.value = map.value - id }
+}
+
+private class InMemoryTranscriptDao : TranscriptDao {
+    private val map = MutableStateFlow<Map<String, TranscriptEntity>>(emptyMap())
+    override fun observeAll(): Flow<List<TranscriptEntity>> = map.map { it.values.toList() }
+    override fun observeActive(): Flow<List<TranscriptEntity>> = map.map { emptyList() }
+    override fun searchByTitle(query: String): Flow<List<TranscriptEntity>> = map.map { emptyList() }
+    override suspend fun getById(id: String): TranscriptEntity? = map.value[id]
+    override suspend fun upsert(transcript: TranscriptEntity) { map.value = map.value + (transcript.id to transcript) }
+    override suspend fun deleteById(id: String) { map.value = map.value - id }
+}
+
+class HistoryViewModelTest {
+    @Test
+    fun filtersSearchesCancelsAndRetries() = runTest {
+        val repo = DanywhereRepository(InMemoryDownloadDao(), InMemoryTranscriptDao())
+        val vm = HistoryViewModel(repo)
+        repo.saveDownloadJob(
+            DownloadJobEntity("1", "https://youtu.be/a", "Podcast Malam", "YouTube", "1080p", "video/mp4", status = JobStatus.DONE),
+        )
+        repo.saveDownloadJob(
+            DownloadJobEntity("2", "https://vt.tiktok.com/b", "Resep Kopi", "TikTok", "720p", "video/mp4", status = JobStatus.RUNNING),
+        )
+
+        assertEquals(2, vm.uiState.first().items.size)
+
+        vm.onQueryChange("kopi")
+        assertEquals(listOf("2"), vm.uiState.first().items.map { it.id })
+
+        vm.markCancelled("2")
+        assertEquals(JobStatus.CANCELLED, repo.getDownloadJob("2")?.status)
+
+        val retried = vm.resetForRetry("2")
+        assertNotNull(retried)
+        assertEquals(JobStatus.QUEUED, retried!!.status)
+        assertEquals(0, retried.progressPercent)
+    }
+}

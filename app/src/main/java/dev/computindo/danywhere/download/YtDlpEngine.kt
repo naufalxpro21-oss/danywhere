@@ -1,0 +1,242 @@
+package dev.computindo.danywhere.download
+
+import android.content.Context
+import com.yausername.ffmpeg.FFmpeg
+import com.yausername.youtubedl_android.YoutubeDL
+import com.yausername.youtubedl_android.YoutubeDLRequest
+import com.yausername.youtubedl_android.mapper.VideoInfo
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.io.File
+
+data class MediaMetadata(
+    val sourceUrl: String,
+    val title: String,
+    val platform: Platform,
+    val durationSec: Long?,
+    val thumbnailUrl: String?,
+    val options: List<DownloadFormatOption>,
+)
+
+data class YtDlpUpdateResult(
+    val success: Boolean,
+    val message: String,
+    val version: String,
+)
+
+class LoginRequiredException(
+    val sourceUrl: String,
+    val platform: Platform,
+    message: String,
+) : IllegalStateException(message)
+
+class YtDlpEngine(private val context: Context) {
+    private val initMutex = Mutex()
+    @Volatile
+    private var initialized = false
+
+    suspend fun ensureInitialized() {
+        if (initialized) return
+        initMutex.withLock {
+            if (initialized) return@withLock
+            withContext(Dispatchers.IO) {
+                YoutubeDL.getInstance().init(context.applicationContext)
+                FFmpeg.getInstance().init(context.applicationContext)
+                initialized = true
+            }
+        }
+    }
+
+    suspend fun fetchMetadata(parsed: ParsedLink, cookieFile: File? = null): MediaMetadata {
+        ensureInitialized()
+        return withContext(Dispatchers.IO) {
+            val request = YoutubeDLRequest(parsed.url).apply {
+                addOption("--no-warnings")
+                addOption("--no-playlist")
+                if (cookieFile != null && cookieFile.exists() && cookieFile.length() > 0L) {
+                    addOption("--cookies", cookieFile.absolutePath)
+                }
+            }
+            val info: VideoInfo = try {
+                YoutubeDL.getInstance().getInfo(request)
+            } catch (t: Throwable) {
+                val readable = extractReadableError(t.message)
+                if (isLoginRequiredMessage(t.message)) {
+                    throw LoginRequiredException(parsed.url, parsed.platform, readable)
+                }
+                throw IllegalStateException(readable, t)
+            }
+            val rawFormats = info.formats.orEmpty().map { f ->
+                RawMediaFormat(
+                    formatId = f.formatId.orEmpty(),
+                    ext = f.ext,
+                    height = f.height.takeIf { it > 0 },
+                    vcodec = f.vcodec,
+                    acodec = f.acodec,
+                    fileSizeBytes = f.fileSize.takeIf { it > 0L } ?: f.fileSizeApproximate.takeIf { it > 0L },
+                )
+            }
+            val options = FormatSelector.buildOptions(rawFormats)
+            if (options.isEmpty()) {
+                error("Format video atau audio nggak ditemukan untuk link ini.")
+            }
+            MediaMetadata(
+                sourceUrl = parsed.url,
+                title = info.title?.takeIf { it.isNotBlank() } ?: "Media ${parsed.platform.displayName}",
+                platform = parsed.platform,
+                durationSec = info.duration.takeIf { it > 0 }?.toLong(),
+                thumbnailUrl = info.thumbnail?.takeIf { it.isNotBlank() },
+                options = options,
+            )
+        }
+    }
+
+    suspend fun downloadToTempFile(
+        processId: String,
+        sourceUrl: String,
+        option: DownloadFormatOption,
+        workDir: File,
+        cookieFile: File? = null,
+        onProgress: (percent: Int, etaSec: Long) -> Unit,
+    ): File {
+        ensureInitialized()
+        return withContext(Dispatchers.IO) {
+            workDir.mkdirs()
+            val outTemplate = File(workDir, "${processId}.%(ext)s").absolutePath
+            val request = YoutubeDLRequest(sourceUrl).apply {
+                addOption("--no-warnings")
+                addOption("--no-playlist")
+                if (cookieFile != null && cookieFile.exists() && cookieFile.length() > 0L) {
+                    addOption("--cookies", cookieFile.absolutePath)
+                }
+                addOption("-f", option.ytDlpFormatExpr)
+                addOption("-o", outTemplate)
+                addOption("--no-mtime")
+                if (option.isAudioOnly) {
+                    addOption("-x")
+                    addOption("--audio-format", "mp3")
+                } else {
+                    addOption("--merge-output-format", "mp4")
+                }
+            }
+
+            try {
+                YoutubeDL.getInstance().execute(request, processId) { progress, etaInSeconds, _ ->
+                    onProgress(progress.toInt().coerceIn(0, 100), etaInSeconds)
+                }
+            } catch (t: Throwable) {
+                val readable = extractReadableError(t.message)
+                if (isLoginRequiredMessage(t.message)) {
+                    throw LoginRequiredException(sourceUrl, LinkParser.detectPlatform(sourceUrl), readable)
+                }
+                throw IllegalStateException(readable, t)
+            }
+
+            val outputFile = workDir.listFiles()
+                ?.filter { it.isFile && it.name.startsWith("$processId.") && !it.name.endsWith(".part") }
+                ?.maxByOrNull { it.lastModified() }
+                ?: error("File hasil download nggak ditemukan.")
+            outputFile
+        }
+    }
+
+    fun cancel(processId: String): Boolean =
+        runCatching { YoutubeDL.getInstance().destroyProcessById(processId) }.getOrDefault(false)
+
+    suspend fun currentVersion(): String {
+        return withContext(Dispatchers.IO) {
+            try {
+                ensureInitialized()
+                YoutubeDL.getInstance().version(context.applicationContext)
+                    ?.trim()
+                    ?.takeIf { it.isNotBlank() }
+                    ?: "Tidak terbaca (coba Cek update)"
+            } catch (t: Throwable) {
+                "Gagal init: ${(t.message ?: "error").take(60)}"
+            }
+        }
+    }
+
+    suspend fun updateYtDlp(): YtDlpUpdateResult {
+        return withContext(Dispatchers.IO) {
+            try {
+                ensureInitialized()
+                val status = YoutubeDL.getInstance().updateYoutubeDL(
+                    context.applicationContext,
+                    YoutubeDL.UpdateChannel.STABLE,
+                )
+                val ver = runCatching {
+                    YoutubeDL.getInstance().version(context.applicationContext)?.trim()
+                }.getOrNull()?.takeIf { it.isNotBlank() } ?: "Tidak terbaca"
+                when (status) {
+                    YoutubeDL.UpdateStatus.DONE -> YtDlpUpdateResult(
+                        success = true,
+                        message = "yt-dlp berhasil diperbarui ke $ver.",
+                        version = ver,
+                    )
+                    YoutubeDL.UpdateStatus.ALREADY_UP_TO_DATE -> YtDlpUpdateResult(
+                        success = true,
+                        message = "yt-dlp sudah versi terbaru ($ver).",
+                        version = ver,
+                    )
+                    null -> YtDlpUpdateResult(
+                        success = false,
+                        message = "Update tidak mengembalikan status. Versi saat ini: $ver.",
+                        version = ver,
+                    )
+                }
+            } catch (err: Throwable) {
+                val ver = runCatching {
+                    YoutubeDL.getInstance().version(context.applicationContext)?.trim()
+                }.getOrNull()?.takeIf { it.isNotBlank() } ?: "Tidak terbaca"
+                YtDlpUpdateResult(
+                    success = false,
+                    message = "Gagal update (${extractReadableError(err.message)}). Versi lama ($ver) tetap aman dipakai.",
+                    version = ver,
+                )
+            }
+        }
+    }
+
+    companion object {
+        fun isLoginRequiredMessage(raw: String?): Boolean {
+            if (raw.isNullOrBlank()) return false
+            val low = raw.lowercase()
+            return low.contains("log in for access") ||
+                low.contains("login required") ||
+                low.contains("sign in to confirm") ||
+                low.contains("use --cookies") ||
+                low.contains("private video") ||
+                low.contains("members-only") ||
+                low.contains("not comfortable for some audiences")
+        }
+
+        fun extractReadableError(raw: String?): String {
+            if (raw.isNullOrBlank()) return "Gagal memproses link. Coba lagi atau update yt-dlp di Setelan."
+            val lines = raw.lineSequence()
+                .map { it.trim() }
+                .filter { it.isNotBlank() }
+                .toList()
+
+            val errorLine = lines.firstOrNull { it.startsWith("ERROR:", ignoreCase = true) }
+                ?: lines.lastOrNull { !it.startsWith("WARNING:", ignoreCase = true) }
+                ?: lines.last()
+
+            val cleaned = errorLine
+                .removePrefix("ERROR:")
+                .removePrefix("error:")
+                .trim()
+
+            return when {
+                isLoginRequiredMessage(raw) ->
+                    "Konten ini butuh login. Tekan \"Login sekarang\" buat masuk lewat browser Danywhere."
+                cleaned.contains("older than 90 days", ignoreCase = true) ->
+                    "yt-dlp terlalu lama. Buka tab Setelan → Cek update yt-dlp, lalu coba lagi."
+                cleaned.isNotBlank() -> cleaned.take(240)
+                else -> "Gagal memproses link. Coba update yt-dlp di Setelan."
+            }
+        }
+    }
+}

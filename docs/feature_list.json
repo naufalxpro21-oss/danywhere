@@ -1,0 +1,261 @@
+{
+  "spec": "docs/PRD.md",
+  "features": [
+    {
+      "id": "REQ-001",
+      "slice": 1,
+      "title": "Project dan build",
+      "priority": "MUST",
+      "test_command": "./gradlew :app:assembleDebug :app:lintDebug",
+      "passes": false
+    },
+    {
+      "id": "REQ-032",
+      "slice": 1,
+      "title": "CI GitHub Actions",
+      "priority": "MUST",
+      "test_command": "manual: run hijau dan APK bisa di-install di HP",
+      "passes": false
+    },
+    {
+      "id": "REQ-002",
+      "slice": 1,
+      "title": "Theme dan komponen glass",
+      "priority": "MUST",
+      "test_command": "manual: bandingkan dengan screen.png di HP",
+      "passes": false
+    },
+    {
+      "id": "REQ-003",
+      "slice": 1,
+      "title": "Navigasi dan Home statis",
+      "priority": "MUST",
+      "test_command": "manual: bandingkan dengan design/home_aurora_redesign",
+      "passes": false
+    },
+    {
+      "id": "REQ-004",
+      "slice": 1,
+      "title": "Logo",
+      "priority": "MUST",
+      "test_command": "manual: pemilik memilih konsep",
+      "passes": false
+    },
+    {
+      "id": "REQ-005",
+      "slice": 1,
+      "title": "Penyimpanan data",
+      "priority": "MUST",
+      "test_command": "./gradlew :app:testDebugUnitTest --tests \"*RepositoryTest\"",
+      "passes": false
+    },
+    {
+      "id": "REQ-006",
+      "slice": 2,
+      "title": "Engine yt-dlp",
+      "priority": "MUST",
+      "test_command": "manual: 1 link publik per platform (TikTok, YouTube, IG, X, FB, Pinterest), catat hasilnya",
+      "passes": false
+    },
+    {
+      "id": "REQ-007",
+      "slice": 2,
+      "title": "Parsing link",
+      "priority": "MUST",
+      "test_command": "./gradlew :app:testDebugUnitTest --tests \"*LinkParserTest\"",
+      "passes": false
+    },
+    {
+      "id": "REQ-008",
+      "slice": 2,
+      "title": "Sheet Opsi Download",
+      "priority": "MUST",
+      "test_command": "./gradlew :app:testDebugUnitTest --tests \"*FormatSelectorTest\"",
+      "passes": false
+    },
+    {
+      "id": "REQ-009",
+      "slice": 2,
+      "title": "Simpan ke HP",
+      "priority": "MUST",
+      "test_command": "manual: file bisa dibuka dari galeri",
+      "passes": false
+    },
+    {
+      "id": "REQ-010",
+      "slice": 2,
+      "title": "Background download",
+      "priority": "MUST",
+      "test_command": "manual: download file besar, pindah app, matikan layar 5 menit",
+      "passes": false
+    },
+    {
+      "id": "REQ-011",
+      "slice": 2,
+      "title": "Riwayat File dan progres Home",
+      "priority": "MUST",
+      "test_command": "./gradlew :app:testDebugUnitTest --tests \"*HistoryViewModelTest\"",
+      "passes": false
+    },
+    {
+      "id": "REQ-012",
+      "slice": 2,
+      "title": "Update yt-dlp",
+      "priority": "MUST",
+      "test_command": "manual: jalankan update lalu download lagi",
+      "passes": false
+    },
+    {
+      "id": "REQ-013",
+      "slice": 3,
+      "title": "Share ke Danywhere",
+      "priority": "MUST",
+      "test_command": "manual: share dari TikTok, YouTube, Instagram",
+      "passes": false
+    },
+    {
+      "id": "REQ-014",
+      "slice": 3,
+      "title": "Login dan cookies",
+      "priority": "MUST",
+      "test_command": "./gradlew :app:testDebugUnitTest --tests \"*CookieExportTest\"",
+      "passes": false
+    },
+    {
+      "id": "REQ-015",
+      "slice": 3,
+      "title": "Threads",
+      "priority": "SHOULD",
+      "test_command": "manual: 1 post video Threads",
+      "passes": false
+    },
+    {
+      "id": "REQ-016",
+      "slice": 3,
+      "title": "Foto dan carousel",
+      "priority": "SHOULD",
+      "test_command": "manual: 1 carousel Instagram dan 1 slide TikTok",
+      "passes": false
+    },
+    {
+      "id": "REQ-017",
+      "slice": 3,
+      "title": "Onboarding background",
+      "priority": "MUST",
+      "test_command": "manual: di POCO X7 Pro",
+      "passes": false
+    },
+    {
+      "id": "REQ-018",
+      "slice": 4,
+      "title": "Browser internal",
+      "priority": "MUST",
+      "test_command": "manual: buka 3 situs",
+      "passes": false
+    },
+    {
+      "id": "REQ-019",
+      "slice": 4,
+      "title": "Deteksi stream",
+      "priority": "MUST",
+      "test_command": "./gradlew :app:testDebugUnitTest --tests \"*StreamDetectorTest\"",
+      "passes": false
+    },
+    {
+      "id": "REQ-020",
+      "slice": 4,
+      "title": "Parser URL/cURL",
+      "priority": "MUST",
+      "test_command": "./gradlew :app:testDebugUnitTest --tests \"*CurlParserTest\"",
+      "passes": false
+    },
+    {
+      "id": "REQ-021",
+      "slice": 4,
+      "title": "Download stream",
+      "priority": "MUST",
+      "test_command": "manual: 1 stream HLS dan 1 MP4",
+      "passes": false
+    },
+    {
+      "id": "REQ-022",
+      "slice": 5,
+      "title": "API dan autentikasi",
+      "priority": "MUST",
+      "test_command": "pytest server/tests/test_api.py",
+      "passes": false
+    },
+    {
+      "id": "REQ-023",
+      "slice": 5,
+      "title": "Antrean",
+      "priority": "MUST",
+      "test_command": "pytest server/tests/test_queue.py",
+      "passes": false
+    },
+    {
+      "id": "REQ-024",
+      "slice": 5,
+      "title": "Worker Whisper",
+      "priority": "MUST",
+      "test_command": "pytest server/tests/test_worker.py",
+      "passes": false
+    },
+    {
+      "id": "REQ-025",
+      "slice": 5,
+      "title": "Retensi",
+      "priority": "MUST",
+      "test_command": "pytest server/tests/test_retention.py",
+      "passes": false
+    },
+    {
+      "id": "REQ-026",
+      "slice": 5,
+      "title": "Deploy",
+      "priority": "MUST",
+      "test_command": "manual: health dari luar, lalu kill proses dan pastikan hidup lagi",
+      "passes": false
+    },
+    {
+      "id": "REQ-027",
+      "slice": 5,
+      "title": "Uji akurasi Indonesia",
+      "priority": "MUST",
+      "test_command": "manual: persetujuan pemilik",
+      "passes": false
+    },
+    {
+      "id": "REQ-028",
+      "slice": 6,
+      "title": "Setelan server",
+      "priority": "MUST",
+      "test_command": "./gradlew :app:testDebugUnitTest --tests \"*ServerSettingsTest\"",
+      "passes": false
+    },
+    {
+      "id": "REQ-029",
+      "slice": 6,
+      "title": "Siapkan audio",
+      "priority": "MUST",
+      "test_command": "manual: 1 link, 1 share, 1 file lokal",
+      "passes": false
+    },
+    {
+      "id": "REQ-030",
+      "slice": 6,
+      "title": "Upload dan polling",
+      "priority": "MUST",
+      "test_command": "./gradlew :app:testDebugUnitTest --tests \"*TranscriptionClientTest\"",
+      "passes": false
+    },
+    {
+      "id": "REQ-031",
+      "slice": 6,
+      "title": "Layar proses, hasil, riwayat",
+      "priority": "MUST",
+      "test_command": "./gradlew :app:testDebugUnitTest --tests \"*SubtitleExporterTest\"",
+      "passes": false
+    }
+  ]
+}

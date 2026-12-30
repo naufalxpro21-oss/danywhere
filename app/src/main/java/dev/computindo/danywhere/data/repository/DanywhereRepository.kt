@@ -1,0 +1,53 @@
+package dev.computindo.danywhere.data.repository
+
+import dev.computindo.danywhere.data.db.DownloadJobDao
+import dev.computindo.danywhere.data.db.DownloadJobEntity
+import dev.computindo.danywhere.data.db.JobStatus
+import dev.computindo.danywhere.data.db.TranscriptDao
+import dev.computindo.danywhere.data.db.TranscriptEntity
+import kotlinx.coroutines.flow.Flow
+
+class DanywhereRepository(
+    private val downloadJobDao: DownloadJobDao,
+    private val transcriptDao: TranscriptDao,
+) {
+    fun observeDownloadJobs(): Flow<List<DownloadJobEntity>> = downloadJobDao.observeAll()
+
+    fun observeActiveDownloads(): Flow<List<DownloadJobEntity>> = downloadJobDao.observeActive()
+
+    fun searchDownloadJobs(query: String): Flow<List<DownloadJobEntity>> =
+        if (query.isBlank()) downloadJobDao.observeAll() else downloadJobDao.searchByTitle(query.trim())
+
+    suspend fun saveDownloadJob(job: DownloadJobEntity) = downloadJobDao.upsert(job)
+
+    suspend fun getDownloadJob(id: String): DownloadJobEntity? = downloadJobDao.getById(id)
+
+    suspend fun updateDownloadProgress(
+        id: String,
+        status: JobStatus,
+        progressPercent: Int,
+        downloadedBytes: Long,
+        errorMessage: String? = null,
+    ) = downloadJobDao.updateProgress(
+        id = id,
+        status = status,
+        progress = progressPercent.coerceIn(0, 100),
+        downloadedBytes = downloadedBytes.coerceAtLeast(0L),
+        error = errorMessage,
+    )
+
+    suspend fun deleteDownloadJob(id: String) = downloadJobDao.deleteById(id)
+
+    fun observeTranscripts(): Flow<List<TranscriptEntity>> = transcriptDao.observeAll()
+
+    fun observeActiveTranscripts(): Flow<List<TranscriptEntity>> = transcriptDao.observeActive()
+
+    fun searchTranscripts(query: String): Flow<List<TranscriptEntity>> =
+        if (query.isBlank()) transcriptDao.observeAll() else transcriptDao.searchByTitle(query.trim())
+
+    suspend fun saveTranscript(transcript: TranscriptEntity) = transcriptDao.upsert(transcript)
+
+    suspend fun getTranscript(id: String): TranscriptEntity? = transcriptDao.getById(id)
+
+    suspend fun deleteTranscript(id: String) = transcriptDao.deleteById(id)
+}

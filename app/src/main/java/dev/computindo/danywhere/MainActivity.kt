@@ -1,0 +1,795 @@
+package dev.computindo.danywhere
+
+import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.unit.dp
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.hazeSource
+import dev.computindo.danywhere.data.cookies.CookieExporter
+import dev.computindo.danywhere.data.db.DownloadJobEntity
+import dev.computindo.danywhere.data.db.JobStatus
+import dev.computindo.danywhere.data.db.TranscriptEntity
+import dev.computindo.danywhere.data.settings.AppSettings
+import dev.computindo.danywhere.download.DownloadFormatOption
+import dev.computindo.danywhere.download.DownloadService
+import dev.computindo.danywhere.download.LinkParser
+import dev.computindo.danywhere.download.LoginRequiredException
+import dev.computindo.danywhere.download.MediaMetadata
+import dev.computindo.danywhere.download.MediaStoreSaver
+import dev.computindo.danywhere.download.ParsedLink
+import dev.computindo.danywhere.download.Platform
+import dev.computindo.danywhere.download.YtDlpEngine
+import dev.computindo.danywhere.sniffer.CurlParser
+import dev.computindo.danywhere.sniffer.DetectedStream
+import dev.computindo.danywhere.transcribe.TranscriptionService
+import dev.computindo.danywhere.ui.browser.BrowserScreen
+import dev.computindo.danywhere.ui.browser.DetectedStreamsSheet
+import dev.computindo.danywhere.ui.browser.ManualInputSheet
+import dev.computindo.danywhere.ui.components.GlassNavBar
+import dev.computindo.danywhere.ui.components.NavTabItem
+import dev.computindo.danywhere.ui.components.StaticAuroraBackground
+import dev.computindo.danywhere.ui.download.DownloadOptionsSheet
+import dev.computindo.danywhere.ui.history.HistoryScreen
+import dev.computindo.danywhere.ui.history.HistoryUiState
+import dev.computindo.danywhere.ui.history.HistoryViewModel
+import dev.computindo.danywhere.ui.home.HomeScreen
+import dev.computindo.danywhere.ui.login.LoginRequiredSheet
+import dev.computindo.danywhere.ui.login.LoginWebViewScreen
+import dev.computindo.danywhere.ui.onboarding.BackgroundPermissionHelper
+import dev.computindo.danywhere.ui.onboarding.BackgroundSetupScreen
+import dev.computindo.danywhere.ui.settings.ConnectedAccountState
+import dev.computindo.danywhere.ui.settings.SettingsScreen
+import dev.computindo.danywhere.ui.share.ShareSheet
+import dev.computindo.danywhere.ui.theme.DanywhereTheme
+import dev.computindo.danywhere.ui.transcribe.TranscribeProgressScreen
+import dev.computindo.danywhere.ui.transcribe.TranscriptResultScreen
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.UUID
+
+class MainActivity : ComponentActivity() {
+    private val incomingSharedText = mutableStateOf<String?>(null)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        installSplashScreen()
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        extractSharedText(intent)
+        val app = application as DanywhereApp
+        setContent {
+            DanywhereTheme {
+                DanywhereRoot(
+                    app = app,
+                    sharedText = incomingSharedText.value,
+                    onConsumeSharedText = { incomingSharedText.value = null },
+                )
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        extractSharedText(intent)
+    }
+
+    private fun extractSharedText(intent: Intent?) {
+        if (intent?.action == Intent.ACTION_SEND && intent.type == "text/plain") {
+            val shared = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim()
+            if (!shared.isNullOrBlank()) {
+                incomingSharedText.value = shared
+            }
+        }
+    }
+}
+
+private val MainTabs = listOf(
+    NavTabItem("home", "Home", Icons.Rounded.Home),
+    NavTabItem("browser", "Browser", Icons.Rounded.Language),
+    NavTabItem("riwayat", "Riwayat", Icons.Rounded.History),
+    NavTabItem("setelan", "Setelan", Icons.Rounded.Settings),
+)
+
+private val LoginPlatforms = listOf(
+    Platform.TIKTOK,
+    Platform.INSTAGRAM,
+    Platform.FACEBOOK,
+    Platform.THREADS,
+)
+
+@Composable
+private fun DanywhereRoot(
+    app: DanywhereApp,
+    sharedText: String?,
+    onConsumeSharedText: () -> Unit,
+) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var selectedRoute by remember { mutableStateOf("home") }
+    var showBackgroundSetup by remember { mutableStateOf(false) }
+
+    val hazeState = remember { HazeState() }
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+
+    val historyViewModel = remember { HistoryViewModel(app.repository) }
+    val historyState by historyViewModel.uiState.collectAsState(initial = HistoryUiState())
+    val activeDownloads by app.repository.observeActiveDownloads().collectAsState(initial = emptyList())
+    val transcripts by app.repository.observeTranscripts().collectAsState(initial = emptyList())
+    val settings by app.settingsRepository.settings.collectAsState(initial = AppSettings())
+
+    var fetchStatusText by remember { mutableStateOf<String?>(null) }
+    var fetchErrorText by remember { mutableStateOf<String?>(null) }
+    var pendingMetadata by remember { mutableStateOf<MediaMetadata?>(null) }
+
+    // Slice 3 state: Share + Login
+    var pendingShareLink by remember { mutableStateOf<ParsedLink?>(null) }
+    var loginPrompt by remember { mutableStateOf<LoginRequiredException?>(null) }
+    var activeLoginPlatform by remember { mutableStateOf<Platform?>(null) }
+    var retryUrlAfterLogin by remember { mutableStateOf<String?>(null) }
+    var accountsRefreshTick by remember { mutableIntStateOf(0) }
+
+    // Slice 4 state: Browser + Sniffer + Manual Input
+    var detectedStreams by remember { mutableStateOf<List<DetectedStream>>(emptyList()) }
+    var showStreamsSheet by remember { mutableStateOf(false) }
+    var showManualInputSheet by remember { mutableStateOf(false) }
+
+    // Slice 6 state: Transkrip viewer/progress + Server test
+    var activeTranscriptId by remember { mutableStateOf<String?>(null) }
+    var isTestingServer by remember { mutableStateOf(false) }
+    var serverTestMessage by remember { mutableStateOf<String?>(null) }
+    var serverTestOk by remember { mutableStateOf<Boolean?>(null) }
+
+    // Setelan yt-dlp state
+    var ytDlpVersion by remember { mutableStateOf("Belum dicek") }
+    var ytDlpUpdateMessage by remember { mutableStateOf<String?>(null) }
+    var isUpdatingYtDlp by remember { mutableStateOf(false) }
+
+    var notificationGranted by remember {
+        mutableStateOf(BackgroundPermissionHelper.isNotificationGranted(context))
+    }
+    var batteryUnrestricted by remember {
+        mutableStateOf(BackgroundPermissionHelper.isIgnoringBatteryOptimizations(context))
+    }
+
+    val connectedAccounts = remember(accountsRefreshTick) {
+        LoginPlatforms.map { p ->
+            ConnectedAccountState(
+                platform = p,
+                isLoggedIn = CookieExporter.hasCookiesForPlatform(p),
+            )
+        }
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                notificationGranted = BackgroundPermissionHelper.isNotificationGranted(context)
+                batteryUnrestricted = BackgroundPermissionHelper.isIgnoringBatteryOptimizations(context)
+                accountsRefreshTick += 1
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        notificationGranted = granted || BackgroundPermissionHelper.isNotificationGranted(context)
+    }
+
+    fun requestNotificationPermission() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            notificationGranted = true
+        }
+    }
+
+    fun startTranscriptionFromUri(uri: Uri) {
+        if (!notificationGranted) requestNotificationPermission()
+        scope.launch {
+            val id = UUID.randomUUID().toString()
+            val label = uri.lastPathSegment?.substringAfterLast('/')?.ifBlank { "Audio lokal" } ?: "Audio lokal"
+            val entity = TranscriptEntity(
+                id = id,
+                sourceLabel = "File lokal",
+                title = label,
+                status = JobStatus.QUEUED,
+                progressPercent = 2,
+            )
+            app.repository.saveTranscript(entity)
+            TranscriptionService.enqueueFromUri(context, id, label, uri)
+            activeTranscriptId = id
+        }
+    }
+
+    val audioPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent(),
+    ) { uri: Uri? ->
+        if (uri != null) {
+            startTranscriptionFromUri(uri)
+        }
+    }
+
+    fun startTranscriptionFromUrl(raw: String) {
+        val parsed = LinkParser.parse(raw)
+        if (parsed == null) {
+            fetchErrorText = "Link tidak valid. Tempel link http/https yang benar dulu."
+            return
+        }
+        if (!notificationGranted) requestNotificationPermission()
+        scope.launch {
+            val id = UUID.randomUUID().toString()
+            val title = "Transkrip ${parsed.platform.displayName}"
+            val entity = TranscriptEntity(
+                id = id,
+                sourceLabel = parsed.url,
+                title = title,
+                status = JobStatus.QUEUED,
+                progressPercent = 2,
+            )
+            app.repository.saveTranscript(entity)
+            TranscriptionService.enqueueFromUrl(context, id, title, parsed.url)
+            activeTranscriptId = id
+        }
+    }
+
+    fun fetchLinkMetadata(raw: String) {
+        val parsed = LinkParser.parse(raw)
+        if (parsed == null) {
+            fetchErrorText = "Link tidak valid. Tempel link http/https yang benar dulu."
+            return
+        }
+        scope.launch {
+            fetchErrorText = null
+            fetchStatusText = "Lagi ambil info video dari ${parsed.platform.displayName}..."
+            try {
+                val meta = CookieExporter.withTempCookieFile(context, parsed.platform) { cookieFile ->
+                    app.ytDlpEngine.fetchMetadata(parsed, cookieFile = cookieFile)
+                }
+                pendingMetadata = meta
+            } catch (e: LoginRequiredException) {
+                loginPrompt = e
+            } catch (t: Throwable) {
+                fetchErrorText = YtDlpEngine.extractReadableError(t.message)
+            } finally {
+                fetchStatusText = null
+            }
+        }
+    }
+
+    LaunchedEffect(sharedText) {
+        if (!sharedText.isNullOrBlank()) {
+            val parsed = LinkParser.parse(sharedText)
+            if (parsed != null) {
+                pendingShareLink = parsed
+            } else {
+                snackbarHostState.showSnackbar("Link yang dibagikan tidak valid.")
+            }
+            onConsumeSharedText()
+        }
+    }
+
+    LaunchedEffect(selectedRoute) {
+        if (selectedRoute == "setelan" && ytDlpVersion == "Belum dicek") {
+            ytDlpVersion = runCatching { app.ytDlpEngine.currentVersion() }
+                .getOrElse { "Gagal init: ${(it.message ?: "error").take(60)}" }
+        }
+    }
+
+    fun startDownload(metadata: MediaMetadata, option: DownloadFormatOption) {
+        if (!notificationGranted) requestNotificationPermission()
+        scope.launch {
+            val job = DownloadJobEntity(
+                id = UUID.randomUUID().toString(),
+                sourceUrl = metadata.sourceUrl,
+                title = metadata.title,
+                platform = metadata.platform.displayName,
+                qualityLabel = option.label,
+                mimeType = option.mimeType,
+                thumbnailUrl = metadata.thumbnailUrl,
+                totalBytes = option.estimatedBytes,
+                status = JobStatus.QUEUED,
+            )
+            app.repository.saveDownloadJob(job)
+            DownloadService.enqueue(context, job, option)
+            pendingMetadata = null
+            fetchErrorText = null
+            snackbarHostState.showSnackbar("Download dimulai: ${option.label}")
+        }
+    }
+
+    fun startStreamDownload(streamUrl: String, headers: Map<String, String>, isHls: Boolean, fileName: String) {
+        if (!notificationGranted) requestNotificationPermission()
+        scope.launch {
+            val safeName = CurlParser.ensureExtension(fileName, CurlParser.suggestName(streamUrl))
+            val job = DownloadJobEntity(
+                id = UUID.randomUUID().toString(),
+                sourceUrl = streamUrl,
+                title = safeName,
+                platform = if (isHls) "HLS" else "MP4",
+                qualityLabel = if (isHls) "M3U8" else "MP4",
+                mimeType = "video/mp4",
+                status = JobStatus.QUEUED,
+            )
+            app.repository.saveDownloadJob(job)
+            DownloadService.enqueueStream(context, job, streamUrl, headers, isHls, safeName)
+            showStreamsSheet = false
+            showManualInputSheet = false
+            snackbarHostState.showSnackbar("Download stream dimulai: $safeName")
+        }
+    }
+
+    fun retryJob(job: DownloadJobEntity) {
+        if (!notificationGranted) requestNotificationPermission()
+        scope.launch {
+            val reset = historyViewModel.resetForRetry(job.id) ?: return@launch
+            val isAudio = reset.mimeType.startsWith("audio/")
+            val tier = reset.qualityLabel.removeSuffix("p").toIntOrNull()
+            val expr = when {
+                isAudio -> "bestaudio/best"
+                tier != null -> "bestvideo[height<=${tier}][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=${tier}]+bestaudio/best[height<=${tier}]"
+                else -> "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best"
+            }
+            DownloadService.enqueue(
+                context,
+                reset,
+                DownloadFormatOption(
+                    id = reset.qualityLabel.lowercase(),
+                    label = reset.qualityLabel,
+                    isAudioOnly = isAudio,
+                    ytDlpFormatExpr = expr,
+                    outputExt = if (isAudio) "mp3" else "mp4",
+                    mimeType = reset.mimeType,
+                    estimatedBytes = reset.totalBytes,
+                ),
+            )
+            snackbarHostState.showSnackbar("Mengulang download...")
+        }
+    }
+
+    fun exportTranscriptFile(title: String, content: String, ext: String, mimeType: String) {
+        scope.launch {
+            val result = runCatching {
+                withContext(Dispatchers.IO) {
+                    val dir = File(context.cacheDir, "exports").apply { mkdirs() }
+                    val safeName = "${MediaStoreSaver.sanitizeFileName(title)}.$ext"
+                    val temp = File(dir, safeName)
+                    temp.writeText(content, Charsets.UTF_8)
+                    try {
+                        MediaStoreSaver.saveToDownloads(
+                            context = context,
+                            sourceFile = temp,
+                            displayName = safeName,
+                            mimeType = mimeType,
+                            relativeSubfolder = settings.downloadFolder,
+                        )
+                    } finally {
+                        temp.delete()
+                    }
+                }
+            }
+            if (result.isSuccess) {
+                snackbarHostState.showSnackbar("Disimpan sebagai .$ext di ${settings.downloadFolder}")
+            } else {
+                snackbarHostState.showSnackbar("Gagal export: ${result.exceptionOrNull()?.message ?: "error"}")
+            }
+        }
+    }
+
+    val activeTranscript = remember(activeTranscriptId, transcripts) {
+        activeTranscriptId?.let { id -> transcripts.firstOrNull { it.id == id } }
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .hazeSource(state = hazeState),
+        ) {
+            StaticAuroraBackground()
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding(),
+            ) {
+                when {
+                    activeLoginPlatform != null -> {
+                        val platform = activeLoginPlatform!!
+                        LoginWebViewScreen(
+                            platform = platform,
+                            onDone = {
+                                val retryUrl = retryUrlAfterLogin
+                                activeLoginPlatform = null
+                                retryUrlAfterLogin = null
+                                accountsRefreshTick += 1
+                                scope.launch {
+                                    snackbarHostState.showSnackbar("Login ${platform.displayName} tersimpan.")
+                                }
+                                if (!retryUrl.isNullOrBlank()) {
+                                    fetchLinkMetadata(retryUrl)
+                                }
+                            },
+                            onCancel = {
+                                activeLoginPlatform = null
+                                retryUrlAfterLogin = null
+                            },
+                        )
+                    }
+
+                    showBackgroundSetup -> {
+                        BackgroundSetupScreen(
+                            notificationGranted = notificationGranted,
+                            batteryUnrestricted = batteryUnrestricted,
+                            autostartConfirmed = settings.autostartConfirmed,
+                            recentsLockedConfirmed = settings.recentsLockedConfirmed,
+                            onRequestNotification = ::requestNotificationPermission,
+                            onOpenBatterySettings = { BackgroundPermissionHelper.openBatterySettings(context) },
+                            onOpenAutostart = { BackgroundPermissionHelper.openAutostartOrAppInfo(context) },
+                            onToggleAutostartConfirmed = {
+                                scope.launch {
+                                    app.settingsRepository.setAutostartConfirmed(!settings.autostartConfirmed)
+                                }
+                            },
+                            onToggleRecentsLocked = {
+                                scope.launch {
+                                    app.settingsRepository.setRecentsLockedConfirmed(!settings.recentsLockedConfirmed)
+                                }
+                            },
+                            onDone = {
+                                scope.launch { app.settingsRepository.setOnboardingCompleted(true) }
+                                showBackgroundSetup = false
+                            },
+                        )
+                    }
+
+                    activeTranscript != null -> {
+                        if (activeTranscript.status == JobStatus.DONE) {
+                            TranscriptResultScreen(
+                                transcript = activeTranscript,
+                                onBack = { activeTranscriptId = null },
+                                onCopyText = { text ->
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                    cm.setPrimaryClip(ClipData.newPlainText("Transkrip", text))
+                                    scope.launch { snackbarHostState.showSnackbar("Teks disalin ke clipboard.") }
+                                },
+                                onExportTxt = { title, content ->
+                                    exportTranscriptFile(title, content, "txt", "text/plain")
+                                },
+                                onExportSrt = { title, content ->
+                                    exportTranscriptFile(title, content, "srt", "application/x-subrip")
+                                },
+                            )
+                        } else {
+                            TranscribeProgressScreen(
+                                transcript = activeTranscript,
+                                onBack = { activeTranscriptId = null },
+                                onCancel = {
+                                    TranscriptionService.cancel(context, activeTranscript.id)
+                                },
+                            )
+                        }
+                    }
+
+                    else -> {
+                        when (selectedRoute) {
+                            "home" -> HomeScreen(
+                                hazeState = hazeState,
+                                activeDownloads = activeDownloads,
+                                fetchStatusText = fetchStatusText,
+                                fetchErrorText = fetchErrorText,
+                                needsBackgroundSetup = !notificationGranted || !batteryUnrestricted,
+                                onOpenBackgroundSetup = { showBackgroundSetup = true },
+                                onOpenSettings = { selectedRoute = "setelan" },
+                                onDismissError = { fetchErrorText = null },
+                                onDownloadClick = ::fetchLinkMetadata,
+                                onCancelDownload = { job ->
+                                    DownloadService.cancel(context, job.id)
+                                    scope.launch { historyViewModel.markCancelled(job.id) }
+                                },
+                                onTranscribeLinkClick = ::startTranscriptionFromUrl,
+                                onTranscribeFileClick = { audioPickerLauncher.launch("audio/*") },
+                            )
+
+                            "browser" -> BrowserScreen(
+                                detector = app.streamDetector,
+                                detectedStreams = detectedStreams,
+                                onStreamsChanged = { detectedStreams = app.streamDetector.listStreams() },
+                                onOpenStreamsSheet = { showStreamsSheet = true },
+                                onOpenManualInput = { showManualInputSheet = true },
+                                hazeState = hazeState,
+                            )
+
+                            "riwayat" -> HistoryScreen(
+                                uiState = historyState,
+                                transcripts = transcripts,
+                                onQueryChange = historyViewModel::onQueryChange,
+                                onCancelJob = { job ->
+                                    DownloadService.cancel(context, job.id)
+                                    scope.launch { historyViewModel.markCancelled(job.id) }
+                                },
+                                onRetryJob = ::retryJob,
+                                onOpenTranscript = { tr -> activeTranscriptId = tr.id },
+                                onCancelTranscript = { tr -> TranscriptionService.cancel(context, tr.id) },
+                            )
+
+                            "setelan" -> SettingsScreen(
+                                appVersionLabel = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                                downloadFolder = settings.downloadFolder,
+                                ytDlpVersion = ytDlpVersion,
+                                ytDlpUpdateMessage = ytDlpUpdateMessage,
+                                isUpdatingYtDlp = isUpdatingYtDlp,
+                                serverUrl = settings.serverUrl,
+                                hasSavedApiKey = settings.apiKeyCiphertext.isNotBlank(),
+                                isTestingServer = isTestingServer,
+                                serverTestMessage = serverTestMessage,
+                                serverTestOk = serverTestOk,
+                                connectedAccounts = connectedAccounts,
+                                onSaveServerConfig = { url, newApiKey ->
+                                    scope.launch {
+                                        app.settingsRepository.setServerUrl(url)
+                                        if (!newApiKey.isNullOrBlank()) {
+                                            val enc = runCatching { app.secureKeyStore.encrypt(newApiKey) }.getOrNull()
+                                            if (enc != null) {
+                                                app.settingsRepository.setEncryptedApiKey(enc.ciphertextB64, enc.ivB64)
+                                                snackbarHostState.showSnackbar("Setelan server & API key tersimpan.")
+                                            } else {
+                                                snackbarHostState.showSnackbar("Gagal enkripsi API key di Keystore.")
+                                            }
+                                        } else {
+                                            snackbarHostState.showSnackbar("URL server tersimpan.")
+                                        }
+                                    }
+                                },
+                                onTestServerConnection = { url ->
+                                    scope.launch {
+                                        isTestingServer = true
+                                        serverTestMessage = null
+                                        serverTestOk = null
+                                        val res = app.transcriptionClient.checkHealth(url)
+                                        isTestingServer = false
+                                        serverTestOk = res.ok
+                                        serverTestMessage = if (res.ok) {
+                                            "Terhubung (${res.latencyMs} ms)${res.model?.let { " • $it" } ?: ""}"
+                                        } else {
+                                            "Gagal: ${res.error ?: "tidak bisa dijangkau"}"
+                                        }
+                                    }
+                                },
+                                onLoginAccount = { platform ->
+                                    activeLoginPlatform = platform
+                                },
+                                onLogoutAccount = { platform ->
+                                    CookieExporter.clearCookiesForPlatform(platform)
+                                    accountsRefreshTick += 1
+                                    scope.launch {
+                                        snackbarHostState.showSnackbar("Logout ${platform.displayName} selesai.")
+                                    }
+                                },
+                                onCheckYtDlpVersion = {
+                                    scope.launch {
+                                        ytDlpVersion = "Mengecek..."
+                                        ytDlpVersion = app.ytDlpEngine.currentVersion()
+                                    }
+                                },
+                                onCheckYtDlpUpdate = {
+                                    scope.launch {
+                                        isUpdatingYtDlp = true
+                                        ytDlpUpdateMessage = null
+                                        val result = app.ytDlpEngine.updateYtDlp()
+                                        ytDlpVersion = result.version
+                                        ytDlpUpdateMessage = result.message
+                                        isUpdatingYtDlp = false
+                                    }
+                                },
+                                onOpenBackgroundSetup = { showBackgroundSetup = true },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        val hideChrome = showBackgroundSetup || activeLoginPlatform != null || activeTranscript != null
+        if (!hideChrome) {
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(bottom = 96.dp),
+            )
+
+            GlassNavBar(
+                items = MainTabs,
+                selectedRoute = selectedRoute,
+                hazeState = hazeState,
+                onSelect = { selectedRoute = it },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding(),
+            )
+        }
+
+        // Bottom sheets overlay
+        pendingMetadata?.let { meta ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.55f))
+                    .clickable { pendingMetadata = null },
+                contentAlignment = Alignment.BottomCenter,
+            ) {
+                DownloadOptionsSheet(
+                    metadata = meta,
+                    hazeState = hazeState,
+                    onDismiss = { pendingMetadata = null },
+                    onConfirm = { option -> startDownload(meta, option) },
+                    modifier = Modifier
+                        .navigationBarsPadding()
+                        .clickable(enabled = false) {},
+                )
+            }
+        }
+
+        pendingShareLink?.let { link ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.55f))
+                    .clickable { pendingShareLink = null },
+                contentAlignment = Alignment.BottomCenter,
+            ) {
+                ShareSheet(
+                    parsedLink = link,
+                    hazeState = hazeState,
+                    onDownload = {
+                        pendingShareLink = null
+                        selectedRoute = "home"
+                        fetchLinkMetadata(link.url)
+                    },
+                    onTranscribe = {
+                        pendingShareLink = null
+                        startTranscriptionFromUrl(link.url)
+                    },
+                    onDismiss = { pendingShareLink = null },
+                    modifier = Modifier
+                        .navigationBarsPadding()
+                        .clickable(enabled = false) {},
+                )
+            }
+        }
+
+        loginPrompt?.let { err ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.55f))
+                    .clickable { loginPrompt = null },
+                contentAlignment = Alignment.BottomCenter,
+            ) {
+                LoginRequiredSheet(
+                    sourceUrl = err.sourceUrl,
+                    hazeState = hazeState,
+                    onLoginClick = {
+                        retryUrlAfterLogin = err.sourceUrl
+                        activeLoginPlatform = err.platform
+                        loginPrompt = null
+                    },
+                    onDismiss = { loginPrompt = null },
+                    modifier = Modifier
+                        .navigationBarsPadding()
+                        .clickable(enabled = false) {},
+                )
+            }
+        }
+
+        if (showStreamsSheet) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.55f))
+                    .clickable { showStreamsSheet = false },
+                contentAlignment = Alignment.BottomCenter,
+            ) {
+                DetectedStreamsSheet(
+                    streams = detectedStreams,
+                    hazeState = hazeState,
+                    onDownloadStream = { stream ->
+                        startStreamDownload(
+                            streamUrl = stream.url,
+                            headers = stream.headers,
+                            isHls = stream.isHls,
+                            fileName = CurlParser.suggestName(stream.url),
+                        )
+                    },
+                    onDismiss = { showStreamsSheet = false },
+                    modifier = Modifier
+                        .navigationBarsPadding()
+                        .clickable(enabled = false) {},
+                )
+            }
+        }
+
+        if (showManualInputSheet) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.55f))
+                    .clickable { showManualInputSheet = false },
+                contentAlignment = Alignment.BottomCenter,
+            ) {
+                ManualInputSheet(
+                    hazeState = hazeState,
+                    onProcess = { raw ->
+                        val parsed = CurlParser.parseCurl(raw)
+                        val targetUrl = parsed.url ?: raw.trim().takeIf {
+                            it.startsWith("http://", ignoreCase = true) ||
+                                it.startsWith("https://", ignoreCase = true)
+                        }
+                        if (targetUrl.isNullOrBlank()) {
+                            scope.launch { snackbarHostState.showSnackbar("URL atau perintah cURL nggak valid.") }
+                        } else {
+                            startStreamDownload(
+                                streamUrl = targetUrl,
+                                headers = parsed.headers,
+                                isHls = CurlParser.isHlsUrl(targetUrl),
+                                fileName = CurlParser.suggestName(targetUrl),
+                            )
+                        }
+                    },
+                    onDismiss = { showManualInputSheet = false },
+                    modifier = Modifier
+                        .navigationBarsPadding()
+                        .clickable(enabled = false) {},
+                )
+            }
+        }
+    }
+}

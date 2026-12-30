@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" width="108" height="108">
+  <defs>
+    <linearGradient id="aurora3" x1="18" y1="20" x2="90" y2="88" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#7C5CFF"/>
+      <stop offset="55%" stop-color="#22D3EE"/>
+      <stop offset="100%" stop-color="#34D399"/>
+    </linearGradient>
+    <linearGradient id="glass3" x1="54" y1="10" x2="54" y2="98" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.20"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.03"/>
+    </linearGradient>
+  </defs>
+  <rect width="108" height="108" rx="28" fill="#07080F"/>
+  <!-- Outer soft glass circle -->
+  <circle cx="54" cy="54" r="41" fill="url(#glass3)" stroke="rgba(255,255,255,0.22)" stroke-width="2"/>
+  <!-- Stem of D doubles as downward arrow shaft -->
+  <path d="M37 29V75" stroke="url(#aurora3)" stroke-width="9" stroke-linecap="round"/>
+  <!-- Curved bowl of D -->
+  <path d="M37 31H52C67.5 31 76 41 76 54C76 67 67.5 77 52 77H37" fill="none" stroke="url(#aurora3)" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Download arrow head integrated cleanly at bottom-right/center -->
+  <path d="M54 44V62M54 62L46.5 54.5M54 62L61.5 54.5" stroke="#F1EFFB" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

@@ -1,0 +1,41 @@
+# Secrets & private ops (NEVER commit)
+private/
+*.jks
+*.keystore
+.env
+.env.*
+local.properties
+cookies.txt
+*.cookies
+*.netscape
+
+# Build outputs
+build/
+app/build/
+.gradle/
+.idea/
+*.iml
+.kotlin/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Python / server runtime
+__pycache__/
+*.py[cod]
+.pytest_cache/
+server/.venv/
+server/data/
+*.db
+*.sqlite
+*.sqlite3
+
+# Media / transcripts (NEVER commit)
+*.mp4
+*.mkv
+*.mp3
+*.m4a
+*.opus
+*.wav
+*.srt
+*.vtt

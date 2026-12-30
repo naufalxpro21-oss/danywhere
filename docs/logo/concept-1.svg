@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" width="108" height="108">
+  <defs>
+    <linearGradient id="aurora1" x1="16" y1="16" x2="92" y2="92" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#7C5CFF"/>
+      <stop offset="52%" stop-color="#22D3EE"/>
+      <stop offset="100%" stop-color="#34D399"/>
+    </linearGradient>
+    <linearGradient id="glass1" x1="20" y1="14" x2="88" y2="94" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.22"/>
+      <stop offset="45%" stop-color="#161826" stop-opacity="0.72"/>
+      <stop offset="100%" stop-color="#07080F" stop-opacity="0.90"/>
+    </linearGradient>
+  </defs>
+  <rect width="108" height="108" rx="28" fill="#07080F"/>
+  <rect x="14" y="14" width="80" height="80" rx="24" fill="url(#glass1)" stroke="url(#aurora1)" stroke-width="3"/>
+  <!-- Bold D silhouette -->
+  <path d="M35 31H52C66.5 31 76 40.5 76 54C76 67.5 66.5 77 52 77H35V31Z" fill="none" stroke="url(#aurora1)" stroke-width="8" stroke-linejoin="round"/>
+  <!-- Download arrow centered inside D -->
+  <path d="M51 42V61M51 61L43.5 53.5M51 61L58.5 53.5" stroke="#F1EFFB" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
