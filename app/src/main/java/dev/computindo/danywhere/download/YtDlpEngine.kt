@@ -56,7 +56,9 @@ class YtDlpEngine(private val context: Context) {
             val hasCookies = cookieFile != null && cookieFile.exists() && cookieFile.length() > 0L
             val request = YoutubeDLRequest(parsed.url).apply {
                 addOption("--no-warnings")
-                addOption("--no-playlist")
+                if (!isInstagramHighlightUrl(parsed.url)) {
+                    addOption("--no-playlist")
+                }
                 if (hasCookies) {
                     addOption("--cookies", cookieFile!!.absolutePath)
                 }
@@ -119,7 +121,9 @@ class YtDlpEngine(private val context: Context) {
             val hasCookies = cookieFile != null && cookieFile.exists() && cookieFile.length() > 0L
             val request = YoutubeDLRequest(sourceUrl).apply {
                 addOption("--no-warnings")
-                addOption("--no-playlist")
+                if (!isInstagramHighlightUrl(sourceUrl)) {
+                    addOption("--no-playlist")
+                }
                 if (hasCookies) {
                     addOption("--cookies", cookieFile!!.absolutePath)
                 }
@@ -222,6 +226,11 @@ class YtDlpEngine(private val context: Context) {
     }
 
     companion object {
+        fun isInstagramHighlightUrl(url: String): Boolean {
+            val low = url.lowercase()
+            return low.contains("instagram.com/stories/highlights/")
+        }
+
         fun isPhotoOnlyMessage(raw: String?): Boolean {
             if (raw.isNullOrBlank()) return false
             val low = raw.lowercase()
@@ -236,6 +245,7 @@ class YtDlpEngine(private val context: Context) {
             val low = raw.lowercase()
             return low.contains("log in for access") ||
                 low.contains("login required") ||
+                low.contains("login_required") ||
                 low.contains("sign in to confirm") ||
                 low.contains("use --cookies") ||
                 low.contains("private video") ||
@@ -244,6 +254,12 @@ class YtDlpEngine(private val context: Context) {
                 low.contains("facebook.com/login.php") ||
                 low.contains("instagram.com/accounts/login") ||
                 low.contains("must log in") ||
+                low.contains("not granting access") ||
+                low.contains("rate-limit reached") ||
+                low.contains("empty media response") ||
+                low.contains("this content isn't available") ||
+                low.contains("checkpoint_required") ||
+                low.contains("challenge_required") ||
                 low.contains("cannot parse data") && low.contains("facebook")
         }
 

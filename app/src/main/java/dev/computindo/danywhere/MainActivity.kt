@@ -40,6 +40,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.unit.dp
@@ -157,6 +158,7 @@ private fun DanywhereRoot(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var selectedRoute by remember { mutableStateOf("home") }
+    var browserEverOpened by remember { mutableStateOf(false) }
     var showBackgroundSetup by remember { mutableStateOf(false) }
 
     val hazeState = remember { HazeState() }
@@ -326,17 +328,42 @@ private fun DanywhereRoot(
             } catch (t: Throwable) {
                 val rawMsg = t.message.orEmpty()
                 if (YtDlpEngine.isPhotoOnlyMessage(rawMsg) || parsed.platform in listOf(Platform.X, Platform.INSTAGRAM, Platform.PINTEREST)) {
-                    val carousel = runCatching {
+                    val carouselAttempt = runCatching {
                         app.carouselExtractor.extractPhotos(
                             url = parsed.url,
                             platform = parsed.platform,
                             cookieHeader = cookieHeader,
                         )
-                    }.getOrNull()
+                    }
+                    val carousel = carouselAttempt.getOrNull()
                     if (carousel != null) {
                         pendingCarousel = carousel
                         return@launch
                     }
+                    if (YtDlpEngine.isPhotoOnlyMessage(rawMsg)) {
+                        val fallbackErr = carouselAttempt.exceptionOrNull()?.message.orEmpty()
+                        fetchErrorText = if (fallbackErr.isNotBlank()) {
+                            fallbackErr
+                        } else {
+                            "Post ini berupa foto/carousel yang belum bisa diambil otomatis. Pastikan sudah login di Setelan → Akun terhubung."
+                        }
+                        return@launch
+                    }
+                }
+                if (parsed.platform == Platform.INSTAGRAM &&
+                    !CookieExporter.hasSessionCookie(Platform.INSTAGRAM) &&
+                    (rawMsg.contains("private", ignoreCase = true) ||
+                        rawMsg.contains("login", ignoreCase = true) ||
+                        rawMsg.contains("empty media", ignoreCase = true) ||
+                        rawMsg.contains("not granting access", ignoreCase = true))
+                ) {
+                    loginPrompt = LoginRequiredException(
+                        sourceUrl = parsed.url,
+                        platform = Platform.INSTAGRAM,
+                        usedCookies = !cookieHeader.isNullOrBlank(),
+                        message = "Sesi login Instagram belum aktif. Login dulu di Setelan → Akun terhubung.",
+                    )
+                    return@launch
                 }
                 fetchErrorText = YtDlpEngine.extractReadableError(rawMsg)
             } finally {
@@ -612,6 +639,28 @@ private fun DanywhereRoot(
                     }
 
                     else -> {
+                        if (selectedRoute == "browser" && !browserEverOpened) {
+                            browserEverOpened = true
+                        }
+                        if (browserEverOpened) {
+                            BrowserScreen(
+                                detector = app.streamDetector,
+                                detectedStreams = detectedStreams,
+                                incognitoMode = settings.browserIncognito,
+                                onStreamsChanged = { detectedStreams = app.streamDetector.listStreams() },
+                                onOpenStreamsSheet = { showStreamsSheet = true },
+                                onOpenManualInput = { showManualInputSheet = true },
+                                hazeState = hazeState,
+                                modifier = if (selectedRoute == "browser") {
+                                    Modifier.fillMaxSize()
+                                } else {
+                                    Modifier.layout { measurable, constraints ->
+                                        measurable.measure(constraints)
+                                        layout(0, 0) {}
+                                    }
+                                },
+                            )
+                        }
                         when (selectedRoute) {
                             "home" -> HomeScreen(
                                 hazeState = hazeState,
@@ -631,15 +680,7 @@ private fun DanywhereRoot(
                                 onTranscribeFileClick = { audioPickerLauncher.launch("audio/*") },
                             )
 
-                            "browser" -> BrowserScreen(
-                                detector = app.streamDetector,
-                                detectedStreams = detectedStreams,
-                                incognitoMode = settings.browserIncognito,
-                                onStreamsChanged = { detectedStreams = app.streamDetector.listStreams() },
-                                onOpenStreamsSheet = { showStreamsSheet = true },
-                                onOpenManualInput = { showManualInputSheet = true },
-                                hazeState = hazeState,
-                            )
+                            "browser" -> Unit
 
                             "riwayat" -> HistoryScreen(
                                 uiState = historyState,
@@ -682,6 +723,8 @@ private fun DanywhereRoot(
                                         isClearingCache = true
                                         cacheClearMessage = null
                                         val freed = BrowserCacheHelper.clearBrowserCache(context, includeCookies = false)
+                                        app.streamDetector.clear()
+                                        detectedStreams = emptyList()
                                         val sizeText = FormatSelector.formatBytesHuman(freed) ?: "0 KB"
                                         cacheClearMessage = "Cache browser dibersihkan ($sizeText). Login akun tetap aman."
                                         isClearingCache = false

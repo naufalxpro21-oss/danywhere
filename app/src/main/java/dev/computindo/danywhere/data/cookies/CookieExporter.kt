@@ -115,6 +115,27 @@ object CookieExporter {
         }
     }
 
+    fun hasSessionCookie(platform: Platform): Boolean {
+        val header = exportCookieHeaderForPlatform(platform) ?: return false
+        return hasSessionCookieInHeader(platform, header)
+    }
+
+    fun hasSessionCookieInHeader(platform: Platform, cookieHeader: String): Boolean {
+        if (cookieHeader.isBlank()) return false
+        val names = cookieHeader.split(";")
+            .map { it.substringBefore("=").trim().lowercase() }
+            .toSet()
+        return when (platform) {
+            Platform.INSTAGRAM, Platform.THREADS -> "sessionid" in names
+            Platform.TIKTOK -> "sessionid" in names || "sessionid_ss" in names
+            Platform.FACEBOOK -> "c_user" in names && "xs" in names
+            Platform.X -> "auth_token" in names
+            Platform.YOUTUBE -> "sapisid" in names || "sid" in names
+            Platform.PINTEREST -> "_pinterest_sess" in names
+            Platform.WEB -> false
+        }
+    }
+
     fun clearCookiesForPlatform(platform: Platform) {
         val cm = runCatching { CookieManager.getInstance() }.getOrNull() ?: return
         val targets = domainsForPlatform(platform)

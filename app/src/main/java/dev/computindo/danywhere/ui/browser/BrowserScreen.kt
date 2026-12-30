@@ -1,6 +1,7 @@
 package dev.computindo.danywhere.ui.browser
 
 import android.annotation.SuppressLint
+import android.graphics.Bitmap
 import android.webkit.CookieManager
 import android.webkit.ServiceWorkerClient
 import android.webkit.ServiceWorkerController
@@ -60,6 +61,7 @@ import dev.computindo.danywhere.sniffer.StreamDetector
 import dev.computindo.danywhere.ui.components.FlatPanel
 import dev.computindo.danywhere.ui.theme.DanywhereColors
 import dev.computindo.danywhere.ui.theme.MonoSmallStyle
+import java.util.concurrent.atomic.AtomicReference
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -75,6 +77,7 @@ fun BrowserScreen(
 ) {
     var addressText by remember { mutableStateOf("") }
     var currentLoadedUrl by remember { mutableStateOf<String?>(null) }
+    val currentUrlRef = remember { AtomicReference<String?>(null) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var canGoBack by remember { mutableStateOf(false) }
     var canGoForward by remember { mutableStateOf(false) }
@@ -88,6 +91,8 @@ fun BrowserScreen(
                         wv.clearCache(true)
                         wv.clearHistory()
                         wv.clearFormData()
+                        detector.clear()
+                        onStreamsChanged()
                     }
                     wv.destroy()
                 }
@@ -106,6 +111,7 @@ fun BrowserScreen(
         }
         addressText = url
         currentLoadedUrl = url
+        currentUrlRef.set(url)
         detector.clear()
         onStreamsChanged()
         webViewRef?.loadUrl(url)
@@ -286,12 +292,12 @@ fun BrowserScreen(
                                                     url = reqUrl,
                                                     requestHeaders = request.requestHeaders ?: emptyMap(),
                                                     fallbackUserAgent = userAgent,
-                                                    fallbackReferer = currentLoadedUrl,
+                                                    fallbackReferer = currentUrlRef.get(),
                                                     cookieHeader = runCatching { cm.getCookie(reqUrl) }.getOrNull(),
-                                                )
-                                                if (added != null) {
+                                                    )
+                                                    if (added != null) {
                                                     post { onStreamsChanged() }
-                                                }
+                                                    }
                                             }
                                             return super.shouldInterceptRequest(request)
                                         }
@@ -311,7 +317,7 @@ fun BrowserScreen(
                                             url = reqUrl,
                                             requestHeaders = request.requestHeaders ?: emptyMap(),
                                             fallbackUserAgent = userAgent,
-                                            fallbackReferer = currentLoadedUrl,
+                                            fallbackReferer = currentUrlRef.get(),
                                             cookieHeader = runCatching { cm.getCookie(reqUrl) }.getOrNull(),
                                         )
                                         if (added != null) {
@@ -321,9 +327,19 @@ fun BrowserScreen(
                                     return super.shouldInterceptRequest(view, request)
                                 }
 
+                                override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                                    super.onPageStarted(view, url, favicon)
+                                    if (!url.isNullOrBlank()) {
+                                        currentUrlRef.set(url)
+                                        addressText = url
+                                        currentLoadedUrl = url
+                                    }
+                                }
+
                                 override fun onPageFinished(view: WebView?, url: String?) {
                                     super.onPageFinished(view, url)
                                     if (!url.isNullOrBlank()) {
+                                        currentUrlRef.set(url)
                                         addressText = url
                                         currentLoadedUrl = url
                                     }

@@ -22,4 +22,13 @@ class YtDlpErrorParserTest {
         val msg = YtDlpEngine.extractReadableError(stderr)
         assertEquals("yt-dlp terlalu lama. Buka tab Setelan → Cek update yt-dlp, lalu coba lagi.", msg)
     }
+
+    @Test
+    fun detectsInstagramPrivateLoginErrors() {
+        assertTrue(YtDlpEngine.isLoginRequiredMessage("ERROR: [Instagram] abc: Instagram API is not granting access"))
+        assertTrue(YtDlpEngine.isLoginRequiredMessage("ERROR: [Instagram] abc: Requested content is not available, rate-limit reached or login required"))
+        assertTrue(YtDlpEngine.isLoginRequiredMessage("ERROR: [Instagram] abc: empty media response"))
+        assertTrue(YtDlpEngine.isLoginRequiredMessage("ERROR: [Instagram] abc: checkpoint_required"))
+        assertTrue(YtDlpEngine.isInstagramHighlightUrl("https://www.instagram.com/stories/highlights/18089252668484051/"))
+    }
 }

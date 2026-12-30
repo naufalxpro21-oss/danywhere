@@ -41,4 +41,22 @@ class LinkParserTest {
     fun returnsNullWhenNoUrlPresent() {
         assertNull(LinkParser.parse("cuma teks biasa tanpa link"))
     }
+
+    @Test
+    fun normalizesInstagramHighlightShareUrl() {
+        val raw = "https://www.instagram.com/s/aGlnaGxpZ2h0OjE4MDg5MjUyNjY4NDg0MDUx?story_media_id=3305951717468301433_4410293871"
+        val parsed = LinkParser.parse(raw)
+        assertNotNull(parsed)
+        assertEquals(Platform.INSTAGRAM, parsed!!.platform)
+        assertEquals("https://www.instagram.com/stories/highlights/18089252668484051/", parsed.url)
+    }
+
+    @Test
+    fun unwrapsFacebookLoginRedirectUrl() {
+        val raw = "https://m.facebook.com/login.php?next=https%3A%2F%2Fwww.facebook.com%2Fstories%2F12345"
+        val parsed = LinkParser.parse(raw)
+        assertNotNull(parsed)
+        assertEquals(Platform.FACEBOOK, parsed!!.platform)
+        assertEquals("https://www.facebook.com/stories/12345", parsed.url)
+    }
 }

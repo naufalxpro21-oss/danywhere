@@ -44,15 +44,24 @@ class CarouselExtractor(
                 "User-Agent",
                 "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36",
             )
+            .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8")
+            .header("Accept-Language", "en-US,en;q=0.9,id;q=0.8")
+            .header("Referer", refererForPlatform(platform))
         if (!cookieHeader.isNullOrBlank()) {
             reqBuilder.header("Cookie", cookieHeader)
         }
 
-        val html = client.newCall(reqBuilder.build()).execute().use { resp ->
+        val (finalUrl, html) = client.newCall(reqBuilder.build()).execute().use { resp ->
             if (!resp.isSuccessful) {
                 error("Gagal ambil daftar foto (HTTP ${resp.code}).")
             }
-            resp.body?.string().orEmpty()
+            resp.request.url.toString() to resp.body?.string().orEmpty()
+        }
+
+        if (finalUrl.contains("/accounts/login", ignoreCase = true) ||
+            finalUrl.contains("facebook.com/login.php", ignoreCase = true)
+        ) {
+            error("Konten ini butuh login. Coba login dulu di Setelan → Akun terhubung.")
         }
 
         val urls = extractImageUrls(html)
@@ -91,6 +100,7 @@ class CarouselExtractor(
 
     companion object {
         private val DISPLAY_URL_REGEX = Regex(""""display_url"\s*:\s*"(https?:[^"]+)"""")
+        private val IMAGE_VERSIONS_URL_REGEX = Regex(""""image_versions2"\s*:\s*\{\s*"candidates"\s*:\s*\[\s*\{[^}]*"url"\s*:\s*"(https?:[^"]+)"""")
         private val TWIMG_REGEX = Regex("""https?://pbs\.twimg\.com/media/[A-Za-z0-9_\-?=&.]+""")
         private val PINIMG_REGEX = Regex("""https?://i\.pinimg\.com/originals/[A-Za-z0-9_/\-.]+""")
         private val OG_IMAGE_REGEX = Regex(
@@ -102,14 +112,43 @@ class CarouselExtractor(
             RegexOption.IGNORE_CASE,
         )
 
+        private fun refererForPlatform(platform: Platform): String = when (platform) {
+            Platform.INSTAGRAM -> "https://www.instagram.com/"
+            Platform.THREADS -> "https://www.threads.net/"
+            Platform.FACEBOOK -> "https://www.facebook.com/"
+            Platform.X -> "https://x.com/"
+            Platform.PINTEREST -> "https://www.pinterest.com/"
+            Platform.TIKTOK -> "https://www.tiktok.com/"
+            Platform.YOUTUBE -> "https://www.youtube.com/"
+            Platform.WEB -> "https://www.google.com/"
+        }
+
+        private fun isStaticAssetImage(url: String): Boolean {
+            val low = url.lowercase()
+            return low.contains("static.cdninstagram.com") ||
+                low.contains("rsrc.php") ||
+                low.contains("instagram-logo") ||
+                low.contains("ig_glyph")
+        }
+
         fun extractImageUrls(html: String): List<String> {
             val found = linkedSetOf<String>()
             DISPLAY_URL_REGEX.findAll(html).forEach { m ->
                 val clean = m.groupValues[1]
                     .replace("\\/", "/")
                     .replace("\\u0026", "&")
-                if (!clean.contains("static.cdninstagram.com") && !clean.contains("rsrc.php")) {
+                if (!isStaticAssetImage(clean)) {
                     found.add(clean)
+                }
+            }
+            if (found.isEmpty()) {
+                IMAGE_VERSIONS_URL_REGEX.findAll(html).forEach { m ->
+                    val clean = m.groupValues[1]
+                        .replace("\\/", "/")
+                        .replace("\\u0026", "&")
+                    if (!isStaticAssetImage(clean)) {
+                        found.add(clean)
+                    }
                 }
             }
             if (found.isEmpty()) {
@@ -127,7 +166,7 @@ class CarouselExtractor(
                 val ogMatches = OG_IMAGE_REGEX.findAll(html) + OG_IMAGE_REV_REGEX.findAll(html)
                 ogMatches.forEach { m ->
                     val clean = m.groupValues[1].replace("&amp;", "&").replace("\\u0026", "&")
-                    if (!clean.contains("static.cdninstagram.com") && !clean.contains("rsrc.php")) {
+                    if (!isStaticAssetImage(clean)) {
                         found.add(clean)
                     }
                 }

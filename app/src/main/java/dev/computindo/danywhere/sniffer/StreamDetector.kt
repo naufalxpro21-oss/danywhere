@@ -50,7 +50,7 @@ class StreamDetector {
 
         val canonical = canonicalKey(url)
         val mergedHeaders = linkedMapOf<String, String>()
-        CurlParser.stripAcceptEncoding(requestHeaders).forEach { (k, v) ->
+        sanitizeHeaders(requestHeaders).forEach { (k, v) ->
             if (v.isNotBlank()) mergedHeaders[k] = v
         }
         if (mergedHeaders.keys.none { it.equals("user-agent", ignoreCase = true) } && !fallbackUserAgent.isNullOrBlank()) {
@@ -88,7 +88,35 @@ class StreamDetector {
             ".ts", ".m4s", ".key", ".jpg", ".jpeg", ".png", ".webp", ".gif",
             ".svg", ".css", ".js", ".woff", ".woff2", ".ico", ".json", ".vtt",
         )
+        private val DROPPED_HEADERS = setOf(
+            "accept-encoding",
+            "range",
+            "if-range",
+            "if-none-match",
+            "if-modified-since",
+            "host",
+            "content-length",
+            "connection",
+            "keep-alive",
+            "transfer-encoding",
+            "upgrade",
+            "expect",
+        )
         private val QUALITY_REGEX = Regex("""(?<!\d)(2160|1440|1080|720|480|360)p?(?!\d)""")
+
+        fun sanitizeHeaders(headers: Map<String, String>): Map<String, String> {
+            val out = linkedMapOf<String, String>()
+            headers.forEach { (rawKey, rawValue) ->
+                val key = rawKey.trim()
+                val value = rawValue.trim()
+                val low = key.lowercase()
+                if (key.isEmpty() || value.isEmpty()) return@forEach
+                if (low in DROPPED_HEADERS) return@forEach
+                if (low.startsWith("sec-")) return@forEach
+                out[key] = value
+            }
+            return out
+        }
 
         fun isCandidateMediaUrl(url: String): Boolean {
             if (!url.startsWith("http://", ignoreCase = true) && !url.startsWith("https://", ignoreCase = true)) {

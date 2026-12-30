@@ -42,4 +42,36 @@ class StreamDetectorTest {
         assertEquals(2, detector.count())
         assertEquals(2, detector.listStreams().size)
     }
+
+    @Test
+    fun sanitizesRangeHostAndSecHeadersAndClearsStreams() {
+        val detector = StreamDetector()
+        val stream = detector.inspect(
+            url = "https://cdn.example.com/v/video.mp4?sig=1",
+            requestHeaders = mapOf(
+                "Referer" to "https://player.example.com/",
+                "Origin" to "https://player.example.com",
+                "Cookie" to "sid=abc",
+                "Range" to "bytes=0-1023",
+                "Host" to "cdn.example.com",
+                "Accept-Encoding" to "gzip, br",
+                "Sec-Fetch-Mode" to "cors",
+                "If-None-Match" to "\"etag\"",
+            ),
+        )
+        assertNotNull(stream)
+        val headers = stream!!.headers
+        assertEquals("https://player.example.com/", headers["Referer"])
+        assertEquals("https://player.example.com", headers["Origin"])
+        assertEquals("sid=abc", headers["Cookie"])
+        assertFalse(headers.keys.any { it.equals("range", ignoreCase = true) })
+        assertFalse(headers.keys.any { it.equals("host", ignoreCase = true) })
+        assertFalse(headers.keys.any { it.equals("accept-encoding", ignoreCase = true) })
+        assertFalse(headers.keys.any { it.startsWith("sec-", ignoreCase = true) })
+        assertFalse(headers.keys.any { it.equals("if-none-match", ignoreCase = true) })
+
+        detector.clear()
+        assertEquals(0, detector.count())
+        assertTrue(detector.listStreams().isEmpty())
+    }
 }

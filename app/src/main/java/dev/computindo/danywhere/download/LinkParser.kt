@@ -1,6 +1,7 @@
 package dev.computindo.danywhere.download
 
 import java.net.URI
+import java.util.Base64
 
 enum class Platform(val id: String, val displayName: String) {
     TIKTOK("tiktok", "TikTok"),
@@ -30,7 +31,43 @@ object LinkParser {
         }
         val valid = candidate.takeIf { it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true) }
             ?: return null
-        return unwrapRedirectUrl(valid)
+        return normalizeInstagramUrl(unwrapRedirectUrl(valid))
+    }
+
+    fun normalizeInstagramUrl(url: String): String {
+        val uri = runCatching { URI(url) }.getOrNull() ?: return url
+        val host = uri.host?.lowercase().orEmpty()
+            .removePrefix("www.")
+            .removePrefix("m.")
+        if (host != "instagram.com" && !host.endsWith(".instagram.com")) return url
+
+        val path = uri.rawPath.orEmpty()
+        if (path.startsWith("/s/")) {
+            val token = path.removePrefix("/s/").substringBefore('/').trim()
+            if (token.isNotEmpty()) {
+                val decoded = decodeBase64Flexible(token)
+                val highlightMatch = Regex("""^highlight:(\d+)$""").find(decoded.orEmpty())
+                if (highlightMatch != null) {
+                    val highlightId = highlightMatch.groupValues[1]
+                    return "https://www.instagram.com/stories/highlights/$highlightId/"
+                }
+            }
+        }
+        return url
+    }
+
+    private fun decodeBase64Flexible(raw: String): String? {
+        val normalized = raw
+            .replace('-', '+')
+            .replace('_', '/')
+        val padded = when (normalized.length % 4) {
+            2 -> "$normalized=="
+            3 -> "$normalized="
+            else -> normalized
+        }
+        return runCatching {
+            String(Base64.getDecoder().decode(padded), Charsets.UTF_8)
+        }.getOrNull()
     }
 
     fun unwrapRedirectUrl(url: String): String {
