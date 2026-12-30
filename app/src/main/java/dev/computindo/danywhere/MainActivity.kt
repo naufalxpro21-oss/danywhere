@@ -341,12 +341,22 @@ private fun DanywhereRoot(
                             if (!cookieHeader.isNullOrBlank()) put("Cookie", cookieHeader)
                             put("Referer", "https://www.instagram.com/")
                         }
-                        startStreamDownload(
-                            streamUrl = directUrl,
-                            headers = headers,
-                            isHls = directUrl.contains(".m3u8", ignoreCase = true),
-                            fileName = "${MediaStoreSaver.sanitizeFileName(meta.title)}.mp4",
+                        if (!notificationGranted) requestNotificationPermission()
+                        val isHls = directUrl.contains(".m3u8", ignoreCase = true)
+                        val safeName = "${MediaStoreSaver.sanitizeFileName(meta.title)}.mp4"
+                        val job = DownloadJobEntity(
+                            id = UUID.randomUUID().toString(),
+                            sourceUrl = directUrl,
+                            title = safeName,
+                            platform = "Instagram",
+                            qualityLabel = if (isHls) "HLS" else "MP4",
+                            mimeType = "video/mp4",
+                            thumbnailUrl = meta.thumbnailUrl,
+                            status = JobStatus.QUEUED,
                         )
+                        app.repository.saveDownloadJob(job)
+                        DownloadService.enqueueStream(context, job, directUrl, headers, isHls, safeName)
+                        snackbarHostState.showSnackbar("Download dimulai: $safeName")
                         return@launch
                     }
                     if (pair?.second != null) {
