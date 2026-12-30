@@ -64,6 +64,10 @@ private class FakeDownloadJobDao : DownloadJobDao {
     override suspend fun deleteById(id: String) {
         items.value = items.value - id
     }
+
+    override suspend fun deleteAll() {
+        items.value = emptyMap()
+    }
 }
 
 private class FakeTranscriptDao : TranscriptDao {
@@ -94,6 +98,10 @@ private class FakeTranscriptDao : TranscriptDao {
 
     override suspend fun deleteById(id: String) {
         items.value = items.value - id
+    }
+
+    override suspend fun deleteAll() {
+        items.value = emptyMap()
     }
 }
 

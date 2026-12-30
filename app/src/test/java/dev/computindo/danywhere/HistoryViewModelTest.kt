@@ -38,6 +38,7 @@ private class InMemoryDownloadDao : DownloadJobDao {
         map.value = map.value + (id to existing.copy(status = status, progressPercent = progress, downloadedBytes = downloadedBytes, errorMessage = error, updatedAtMs = updatedAtMs))
     }
     override suspend fun deleteById(id: String) { map.value = map.value - id }
+    override suspend fun deleteAll() { map.value = emptyMap() }
 }
 
 private class InMemoryTranscriptDao : TranscriptDao {
@@ -48,6 +49,7 @@ private class InMemoryTranscriptDao : TranscriptDao {
     override suspend fun getById(id: String): TranscriptEntity? = map.value[id]
     override suspend fun upsert(transcript: TranscriptEntity) { map.value = map.value + (transcript.id to transcript) }
     override suspend fun deleteById(id: String) { map.value = map.value - id }
+    override suspend fun deleteAll() { map.value = emptyMap() }
 }
 
 class HistoryViewModelTest {
