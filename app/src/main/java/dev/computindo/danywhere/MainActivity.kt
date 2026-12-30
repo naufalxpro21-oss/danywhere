@@ -66,6 +66,7 @@ import dev.computindo.danywhere.download.Platform
 import dev.computindo.danywhere.download.YtDlpEngine
 import dev.computindo.danywhere.download.platform.CarouselMediaItem
 import dev.computindo.danywhere.download.platform.CarouselResult
+import dev.computindo.danywhere.download.platform.InstagramApiClient
 import dev.computindo.danywhere.sniffer.CurlParser
 import dev.computindo.danywhere.sniffer.DetectedStream
 import dev.computindo.danywhere.transcribe.TranscriptionService
@@ -189,6 +190,7 @@ private fun DanywhereRoot(
     var showManualInputSheet by remember { mutableStateOf(false) }
     var isClearingCache by remember { mutableStateOf(false) }
     var cacheClearMessage by remember { mutableStateOf<String?>(null) }
+    var browserBurnTrigger by remember { mutableIntStateOf(0) }
 
     // Slice 6 state: Transkrip viewer/progress + Server test
     var activeTranscriptId by remember { mutableStateOf<String?>(null) }
@@ -324,7 +326,48 @@ private fun DanywhereRoot(
                 }
                 pendingMetadata = meta
             } catch (e: LoginRequiredException) {
-                loginPrompt = e
+                val hasActiveSession = CookieExporter.hasSessionCookie(e.platform)
+                if (e.platform == Platform.INSTAGRAM && InstagramApiClient.extractShortcode(parsed.url) != null) {
+                    val apiAttempt = runCatching {
+                        val json = InstagramApiClient.fetchMediaInfoJson(parsed.url, cookieHeader)
+                        val videoPair = InstagramApiClient.parseVideoMetadataFromApiJson(parsed.url, json)
+                        val carousel = InstagramApiClient.parseCarouselFromApiJson(parsed.url, json)
+                        videoPair to carousel
+                    }
+                    val pair = apiAttempt.getOrNull()
+                    if (pair?.first != null) {
+                        val (directUrl, meta) = pair.first!!
+                        val headers = buildMap {
+                            if (!cookieHeader.isNullOrBlank()) put("Cookie", cookieHeader)
+                            put("Referer", "https://www.instagram.com/")
+                        }
+                        startStreamDownload(
+                            streamUrl = directUrl,
+                            headers = headers,
+                            isHls = directUrl.contains(".m3u8", ignoreCase = true),
+                            fileName = "${MediaStoreSaver.sanitizeFileName(meta.title)}.mp4",
+                        )
+                        return@launch
+                    }
+                    if (pair?.second != null) {
+                        pendingCarousel = pair.second
+                        return@launch
+                    }
+                    if (e.usedCookies && hasActiveSession) {
+                        val apiErr = apiAttempt.exceptionOrNull()?.message.orEmpty()
+                        fetchErrorText = if (apiErr.isNotBlank()) {
+                            "Sesi login Instagram sudah aktif, tapi media tetap ditolak: $apiErr"
+                        } else {
+                            "Sesi login Instagram sudah aktif, tapi konten ini tidak bisa diakses (pastikan akun sudah follow atau tidak dibatasi)."
+                        }
+                        return@launch
+                    }
+                }
+                if (e.usedCookies && hasActiveSession) {
+                    fetchErrorText = "Sesi login ${e.platform.displayName} sudah aktif, tapi ${e.platform.displayName} tetap menolak akses ke konten ini. Pastikan akun punya akses atau coba ulang beberapa saat lagi."
+                } else {
+                    loginPrompt = e
+                }
             } catch (t: Throwable) {
                 val rawMsg = t.message.orEmpty()
                 if (YtDlpEngine.isPhotoOnlyMessage(rawMsg) || parsed.platform in listOf(Platform.X, Platform.INSTAGRAM, Platform.PINTEREST)) {
@@ -647,9 +690,18 @@ private fun DanywhereRoot(
                                 detector = app.streamDetector,
                                 detectedStreams = detectedStreams,
                                 incognitoMode = settings.browserIncognito,
+                                burnTrigger = browserBurnTrigger,
                                 onStreamsChanged = { detectedStreams = app.streamDetector.listStreams() },
                                 onOpenStreamsSheet = { showStreamsSheet = true },
                                 onOpenManualInput = { showManualInputSheet = true },
+                                onBurnData = {
+                                    scope.launch {
+                                        BrowserCacheHelper.clearBrowserCache(context, includeCookies = false)
+                                        app.streamDetector.clear()
+                                        detectedStreams = emptyList()
+                                        snackbarHostState.showSnackbar("Tab, cache & stream browser dibersihkan. Login akun tetap aman.")
+                                    }
+                                },
                                 hazeState = hazeState,
                                 modifier = if (selectedRoute == "browser") {
                                     Modifier.fillMaxSize()
@@ -693,6 +745,12 @@ private fun DanywhereRoot(
                                 onRetryJob = ::retryJob,
                                 onOpenTranscript = { tr -> activeTranscriptId = tr.id },
                                 onCancelTranscript = { tr -> TranscriptionService.cancel(context, tr.id) },
+                                onClearHistory = {
+                                    scope.launch {
+                                        historyViewModel.clearAll()
+                                        snackbarHostState.showSnackbar("Riwayat dalam aplikasi dibersihkan. File tetap aman.")
+                                    }
+                                },
                             )
 
                             "setelan" -> SettingsScreen(
@@ -725,6 +783,7 @@ private fun DanywhereRoot(
                                         val freed = BrowserCacheHelper.clearBrowserCache(context, includeCookies = false)
                                         app.streamDetector.clear()
                                         detectedStreams = emptyList()
+                                        browserBurnTrigger += 1
                                         val sizeText = FormatSelector.formatBytesHuman(freed) ?: "0 KB"
                                         cacheClearMessage = "Cache browser dibersihkan ($sizeText). Login akun tetap aman."
                                         isClearingCache = false

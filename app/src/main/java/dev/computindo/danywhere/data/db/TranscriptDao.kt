@@ -25,4 +25,7 @@ interface TranscriptDao {
 
     @Query("DELETE FROM transcripts WHERE id = :id")
     suspend fun deleteById(id: String)
+
+    @Query("DELETE FROM transcripts")
+    suspend fun deleteAll()
 }

@@ -38,6 +38,17 @@ class CarouselExtractor(
         platform: Platform,
         cookieHeader: String? = null,
     ): CarouselResult = withContext(Dispatchers.IO) {
+        var igApiError: String? = null
+        if (platform == Platform.INSTAGRAM && InstagramApiClient.extractShortcode(url) != null) {
+            val apiAttempt = runCatching {
+                val json = InstagramApiClient.fetchMediaInfoJson(url, cookieHeader)
+                InstagramApiClient.parseCarouselFromApiJson(url, json)
+            }
+            val apiResult = apiAttempt.getOrNull()
+            if (apiResult != null) return@withContext apiResult
+            igApiError = apiAttempt.exceptionOrNull()?.message
+        }
+
         val reqBuilder = Request.Builder()
             .url(url)
             .header(
@@ -66,6 +77,9 @@ class CarouselExtractor(
 
         val urls = extractImageUrls(html)
         if (urls.isEmpty()) {
+            if (!igApiError.isNullOrBlank()) {
+                error("Gagal ambil foto Instagram: $igApiError")
+            }
             error("Foto/carousel nggak ditemukan di link ini.")
         }
         val title = ThreadsExtractor.extractMetaContent(html, "og:title")

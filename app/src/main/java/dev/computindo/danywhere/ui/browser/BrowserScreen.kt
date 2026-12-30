@@ -9,6 +9,7 @@ import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
+import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.background
@@ -31,8 +32,10 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ArrowForward
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DownloadForOffline
 import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Terminal
@@ -42,6 +45,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -51,6 +55,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -69,12 +75,16 @@ fun BrowserScreen(
     detector: StreamDetector,
     detectedStreams: List<DetectedStream>,
     incognitoMode: Boolean,
+    burnTrigger: Int = 0,
     onStreamsChanged: () -> Unit,
     onOpenStreamsSheet: () -> Unit,
     onOpenManualInput: () -> Unit,
+    onBurnData: () -> Unit = {},
     hazeState: HazeState,
     modifier: Modifier = Modifier,
 ) {
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     var addressText by remember { mutableStateOf("") }
     var currentLoadedUrl by remember { mutableStateOf<String?>(null) }
     val currentUrlRef = remember { AtomicReference<String?>(null) }
@@ -82,7 +92,50 @@ fun BrowserScreen(
     var canGoBack by remember { mutableStateOf(false) }
     var canGoForward by remember { mutableStateOf(false) }
 
-    DisposableEffect(incognitoMode) {
+    fun resetBrowserTab(clearStorageAndCache: Boolean) {
+        webViewRef?.let { wv ->
+            runCatching {
+                wv.stopLoading()
+                wv.loadUrl("about:blank")
+                if (clearStorageAndCache) {
+                    wv.clearCache(true)
+                    wv.clearHistory()
+                    wv.clearFormData()
+                    WebStorage.getInstance().deleteAllData()
+                }
+            }
+        }
+        addressText = ""
+        currentLoadedUrl = null
+        currentUrlRef.set(null)
+        canGoBack = false
+        canGoForward = false
+        detector.clear()
+        onStreamsChanged()
+        focusManager.clearFocus()
+        keyboardController?.hide()
+    }
+
+    LaunchedEffect(burnTrigger) {
+        if (burnTrigger > 0) {
+            resetBrowserTab(clearStorageAndCache = true)
+        }
+    }
+
+    LaunchedEffect(incognitoMode) {
+        webViewRef?.settings?.let { s ->
+            if (incognitoMode) {
+                s.cacheMode = WebSettings.LOAD_NO_CACHE
+                @Suppress("DEPRECATION")
+                s.saveFormData = false
+                resetBrowserTab(clearStorageAndCache = true)
+            } else {
+                s.cacheMode = WebSettings.LOAD_DEFAULT
+            }
+        }
+    }
+
+    DisposableEffect(Unit) {
         onDispose {
             webViewRef?.let { wv ->
                 runCatching {
@@ -91,6 +144,7 @@ fun BrowserScreen(
                         wv.clearCache(true)
                         wv.clearHistory()
                         wv.clearFormData()
+                        WebStorage.getInstance().deleteAllData()
                         detector.clear()
                         onStreamsChanged()
                     }
@@ -114,6 +168,8 @@ fun BrowserScreen(
         currentUrlRef.set(url)
         detector.clear()
         onStreamsChanged()
+        focusManager.clearFocus()
+        keyboardController?.hide()
         webViewRef?.loadUrl(url)
     }
 
@@ -164,6 +220,23 @@ fun BrowserScreen(
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
+                    if (addressText.isNotEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.08f))
+                                .clickable { addressText = "" },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Hapus URL",
+                                tint = DanywhereColors.OnSurfaceMuted,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
                 }
 
                 Row(
@@ -173,13 +246,29 @@ fun BrowserScreen(
                 ) {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         BrowserIconBtn(Icons.Rounded.ArrowBack, "Kembali", canGoBack) {
-                            webViewRef?.goBack()
+                            webViewRef?.let { wv ->
+                                if (wv.canGoBack()) {
+                                    wv.goBack()
+                                }
+                                canGoBack = wv.canGoBack()
+                                canGoForward = wv.canGoForward()
+                            }
                         }
                         BrowserIconBtn(Icons.Rounded.ArrowForward, "Maju", canGoForward) {
-                            webViewRef?.goForward()
+                            webViewRef?.let { wv ->
+                                if (wv.canGoForward()) {
+                                    wv.goForward()
+                                }
+                                canGoBack = wv.canGoBack()
+                                canGoForward = wv.canGoForward()
+                            }
                         }
                         BrowserIconBtn(Icons.Rounded.Refresh, "Muat ulang", currentLoadedUrl != null) {
                             webViewRef?.reload()
+                        }
+                        BrowserIconBtn(Icons.Rounded.LocalFireDepartment, "Burn tab & cache", currentLoadedUrl != null || detectedStreams.isNotEmpty()) {
+                            resetBrowserTab(clearStorageAndCache = true)
+                            onBurnData()
                         }
                     }
 
@@ -327,18 +416,31 @@ fun BrowserScreen(
                                     return super.shouldInterceptRequest(view, request)
                                 }
 
-                                override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                                    super.onPageStarted(view, url, favicon)
-                                    if (!url.isNullOrBlank()) {
+                                override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
+                                    super.doUpdateVisitedHistory(view, url, isReload)
+                                    if (!url.isNullOrBlank() && url != "about:blank") {
                                         currentUrlRef.set(url)
                                         addressText = url
                                         currentLoadedUrl = url
                                     }
+                                    canGoBack = view?.canGoBack() == true
+                                    canGoForward = view?.canGoForward() == true
+                                }
+
+                                override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                                    super.onPageStarted(view, url, favicon)
+                                    if (!url.isNullOrBlank() && url != "about:blank") {
+                                        currentUrlRef.set(url)
+                                        addressText = url
+                                        currentLoadedUrl = url
+                                    }
+                                    canGoBack = view?.canGoBack() == true
+                                    canGoForward = view?.canGoForward() == true
                                 }
 
                                 override fun onPageFinished(view: WebView?, url: String?) {
                                     super.onPageFinished(view, url)
-                                    if (!url.isNullOrBlank()) {
+                                    if (!url.isNullOrBlank() && url != "about:blank") {
                                         currentUrlRef.set(url)
                                         addressText = url
                                         currentLoadedUrl = url

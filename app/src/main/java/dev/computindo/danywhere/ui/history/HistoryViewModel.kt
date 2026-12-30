@@ -53,6 +53,11 @@ class HistoryViewModel(
         )
     }
 
+    suspend fun clearAll() {
+        repository.clearDownloadHistory()
+        repository.clearTranscriptHistory()
+    }
+
     suspend fun resetForRetry(jobId: String): DownloadJobEntity? {
         val current = repository.getDownloadJob(jobId) ?: return null
         val retried = current.copy(

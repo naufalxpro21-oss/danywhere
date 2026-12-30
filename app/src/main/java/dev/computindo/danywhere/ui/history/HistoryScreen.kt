@@ -20,16 +20,20 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -57,9 +61,12 @@ fun HistoryScreen(
     onRetryJob: (DownloadJobEntity) -> Unit,
     onOpenTranscript: (TranscriptEntity) -> Unit,
     onCancelTranscript: (TranscriptEntity) -> Unit,
+    onClearHistory: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var selectedTab by remember { mutableIntStateOf(0) } // 0 = File, 1 = Transkrip
+    var showClearConfirm by remember { mutableStateOf(false) }
+    val hasAnyHistory = uiState.items.isNotEmpty() || transcripts.isNotEmpty()
     val q = uiState.query.trim()
     val filteredTranscripts = remember(transcripts, q) {
         if (q.isEmpty()) transcripts
@@ -67,6 +74,31 @@ fun HistoryScreen(
             it.title.contains(q, ignoreCase = true) ||
                 it.sourceLabel.contains(q, ignoreCase = true)
         }
+    }
+
+    if (showClearConfirm) {
+        AlertDialog(
+            onDismissRequest = { showClearConfirm = false },
+            title = { Text("Hapus semua riwayat?") },
+            text = {
+                Text("Hanya menghapus daftar riwayat di dalam aplikasi. File hasil download di HP tidak akan dihapus.")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showClearConfirm = false
+                        onClearHistory()
+                    },
+                ) {
+                    Text("Hapus", color = DanywhereColors.AuroraCyan)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearConfirm = false }) {
+                    Text("Batal")
+                }
+            },
+        )
     }
 
     Column(
@@ -80,11 +112,42 @@ fun HistoryScreen(
                 .padding(horizontal = 20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text(
-                text = "Riwayat",
-                style = MaterialTheme.typography.headlineLarge,
-                color = DanywhereColors.OnBackground,
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Riwayat",
+                    style = MaterialTheme.typography.headlineLarge,
+                    color = DanywhereColors.OnBackground,
+                )
+                if (hasAnyHistory) {
+                    Row(
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 36.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color.White.copy(alpha = 0.08f))
+                            .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(12.dp))
+                            .clickable { showClearConfirm = true }
+                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DeleteSweep,
+                            contentDescription = "Hapus riwayat",
+                            tint = DanywhereColors.OnSurface,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = "Bersihkan",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = DanywhereColors.OnSurface,
+                        )
+                    }
+                }
+            }
 
             // Segmented control: File / Transkrip
             Row(

@@ -38,6 +38,8 @@ class DanywhereRepository(
 
     suspend fun deleteDownloadJob(id: String) = downloadJobDao.deleteById(id)
 
+    suspend fun clearDownloadHistory() = downloadJobDao.deleteAll()
+
     fun observeTranscripts(): Flow<List<TranscriptEntity>> = transcriptDao.observeAll()
 
     fun observeActiveTranscripts(): Flow<List<TranscriptEntity>> = transcriptDao.observeActive()
@@ -50,4 +52,6 @@ class DanywhereRepository(
     suspend fun getTranscript(id: String): TranscriptEntity? = transcriptDao.getById(id)
 
     suspend fun deleteTranscript(id: String) = transcriptDao.deleteById(id)
+
+    suspend fun clearTranscriptHistory() = transcriptDao.deleteAll()
 }
