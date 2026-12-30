@@ -142,6 +142,14 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: gradle :app:assembleRelease --stacktrace
 
+      - name: Verify release APK signature
+        if: steps.check_release.outputs.ready == 'true'
+        run: |
+          APK=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          test -n "$APK"
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)
+          "$APKSIGNER" verify --print-certs "$APK"
+
       - name: Remove decoded keystore
         if: always() && steps.check_release.outputs.ready == 'true'
         run: rm -f "${{ runner.temp }}/release.jks"
