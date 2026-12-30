@@ -216,9 +216,13 @@ class YtDlpEngine(private val context: Context) {
                 val ver = runCatching {
                     YoutubeDL.getInstance().version(context.applicationContext)?.trim()
                 }.getOrNull()?.takeIf { it.isNotBlank() } ?: "Tidak terbaca"
+                val detail = listOfNotNull(
+                    err.message?.takeIf { it.isNotBlank() },
+                    err.cause?.message?.takeIf { it.isNotBlank() },
+                ).joinToString(" | ").ifBlank { err.javaClass.simpleName }
                 YtDlpUpdateResult(
                     success = false,
-                    message = "Gagal update (${extractReadableError(err.message)}). Versi lama ($ver) tetap aman dipakai.",
+                    message = "Gagal update (${extractReadableError(detail)}). Versi lama ($ver) tetap aman dipakai.",
                     version = ver,
                 )
             }
