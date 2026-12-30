@@ -20,6 +20,7 @@ data class AppSettings(
     val autostartConfirmed: Boolean = false,
     val recentsLockedConfirmed: Boolean = false,
     val onboardingCompleted: Boolean = false,
+    val browserIncognito: Boolean = false,
 )
 
 class SettingsRepository(private val dataStore: DataStore<Preferences>) {
@@ -32,6 +33,7 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
             autostartConfirmed = prefs[KEY_AUTOSTART_CONFIRMED] ?: false,
             recentsLockedConfirmed = prefs[KEY_RECENTS_LOCKED_CONFIRMED] ?: false,
             onboardingCompleted = prefs[KEY_ONBOARDING_COMPLETED] ?: false,
+            browserIncognito = prefs[KEY_BROWSER_INCOGNITO] ?: false,
         )
     }
 
@@ -71,6 +73,10 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
         dataStore.edit { it[KEY_ONBOARDING_COMPLETED] = completed }
     }
 
+    suspend fun setBrowserIncognito(enabled: Boolean) {
+        dataStore.edit { it[KEY_BROWSER_INCOGNITO] = enabled }
+    }
+
     companion object {
         const val DEFAULT_DOWNLOAD_FOLDER = "Download/Danywhere"
         private val KEY_SERVER_URL = stringPreferencesKey("server_url")
@@ -80,6 +86,7 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
         private val KEY_AUTOSTART_CONFIRMED = booleanPreferencesKey("autostart_confirmed")
         private val KEY_RECENTS_LOCKED_CONFIRMED = booleanPreferencesKey("recents_locked_confirmed")
         private val KEY_ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
+        private val KEY_BROWSER_INCOGNITO = booleanPreferencesKey("browser_incognito")
 
         fun create(context: Context): SettingsRepository = SettingsRepository(context.dataStore)
     }

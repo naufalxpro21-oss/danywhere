@@ -28,7 +28,29 @@ object LinkParser {
         while (candidate.isNotEmpty() && candidate.last() in TRAILING_PUNCTUATION) {
             candidate = candidate.dropLast(1)
         }
-        return candidate.takeIf { it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true) }
+        val valid = candidate.takeIf { it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true) }
+            ?: return null
+        return unwrapRedirectUrl(valid)
+    }
+
+    fun unwrapRedirectUrl(url: String): String {
+        val low = url.lowercase()
+        if (!low.contains("facebook.com/login.php") && !low.contains("l.facebook.com/l.php")) {
+            return url
+        }
+        return runCatching {
+            val uri = URI(url)
+            val query = uri.rawQuery ?: return url
+            val targetKey = if (low.contains("/login.php")) "next" else "u"
+            val pair = query.split("&").firstOrNull { it.startsWith("$targetKey=") } ?: return url
+            val encoded = pair.substringAfter("=")
+            val decoded = java.net.URLDecoder.decode(encoded, "UTF-8")
+            if (decoded.startsWith("http://", ignoreCase = true) || decoded.startsWith("https://", ignoreCase = true)) {
+                decoded
+            } else {
+                url
+            }
+        }.getOrDefault(url)
     }
 
     fun detectPlatform(url: String): Platform {

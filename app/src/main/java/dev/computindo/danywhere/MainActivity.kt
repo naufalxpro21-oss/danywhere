@@ -55,6 +55,7 @@ import dev.computindo.danywhere.data.db.TranscriptEntity
 import dev.computindo.danywhere.data.settings.AppSettings
 import dev.computindo.danywhere.download.DownloadFormatOption
 import dev.computindo.danywhere.download.DownloadService
+import dev.computindo.danywhere.download.FormatSelector
 import dev.computindo.danywhere.download.LinkParser
 import dev.computindo.danywhere.download.LoginRequiredException
 import dev.computindo.danywhere.download.MediaMetadata
@@ -62,15 +63,19 @@ import dev.computindo.danywhere.download.MediaStoreSaver
 import dev.computindo.danywhere.download.ParsedLink
 import dev.computindo.danywhere.download.Platform
 import dev.computindo.danywhere.download.YtDlpEngine
+import dev.computindo.danywhere.download.platform.CarouselMediaItem
+import dev.computindo.danywhere.download.platform.CarouselResult
 import dev.computindo.danywhere.sniffer.CurlParser
 import dev.computindo.danywhere.sniffer.DetectedStream
 import dev.computindo.danywhere.transcribe.TranscriptionService
+import dev.computindo.danywhere.ui.browser.BrowserCacheHelper
 import dev.computindo.danywhere.ui.browser.BrowserScreen
 import dev.computindo.danywhere.ui.browser.DetectedStreamsSheet
 import dev.computindo.danywhere.ui.browser.ManualInputSheet
 import dev.computindo.danywhere.ui.components.GlassNavBar
 import dev.computindo.danywhere.ui.components.NavTabItem
 import dev.computindo.danywhere.ui.components.StaticAuroraBackground
+import dev.computindo.danywhere.ui.download.CarouselOptionsSheet
 import dev.computindo.danywhere.ui.download.DownloadOptionsSheet
 import dev.computindo.danywhere.ui.history.HistoryScreen
 import dev.computindo.danywhere.ui.history.HistoryUiState
@@ -89,6 +94,8 @@ import dev.computindo.danywhere.ui.transcribe.TranscriptResultScreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import java.io.File
 import java.util.UUID
 
@@ -165,6 +172,7 @@ private fun DanywhereRoot(
     var fetchStatusText by remember { mutableStateOf<String?>(null) }
     var fetchErrorText by remember { mutableStateOf<String?>(null) }
     var pendingMetadata by remember { mutableStateOf<MediaMetadata?>(null) }
+    var pendingCarousel by remember { mutableStateOf<CarouselResult?>(null) }
 
     // Slice 3 state: Share + Login
     var pendingShareLink by remember { mutableStateOf<ParsedLink?>(null) }
@@ -177,6 +185,8 @@ private fun DanywhereRoot(
     var detectedStreams by remember { mutableStateOf<List<DetectedStream>>(emptyList()) }
     var showStreamsSheet by remember { mutableStateOf(false) }
     var showManualInputSheet by remember { mutableStateOf(false) }
+    var isClearingCache by remember { mutableStateOf(false) }
+    var cacheClearMessage by remember { mutableStateOf<String?>(null) }
 
     // Slice 6 state: Transkrip viewer/progress + Server test
     var activeTranscriptId by remember { mutableStateOf<String?>(null) }
@@ -288,8 +298,25 @@ private fun DanywhereRoot(
         }
         scope.launch {
             fetchErrorText = null
-            fetchStatusText = "Lagi ambil info video dari ${parsed.platform.displayName}..."
+            fetchStatusText = "Lagi ambil info media dari ${parsed.platform.displayName}..."
+            val cookieHeader = CookieExporter.exportCookieHeaderForPlatform(parsed.platform)
             try {
+                if (parsed.platform == Platform.THREADS) {
+                    val videoMeta = runCatching {
+                        app.threadsExtractor.extract(parsed.url, cookieHeader = cookieHeader)
+                    }.getOrNull()
+                    if (videoMeta != null) {
+                        pendingMetadata = videoMeta
+                    } else {
+                        pendingCarousel = app.carouselExtractor.extractPhotos(
+                            url = parsed.url,
+                            platform = Platform.THREADS,
+                            cookieHeader = cookieHeader,
+                        )
+                    }
+                    return@launch
+                }
+
                 val meta = CookieExporter.withTempCookieFile(context, parsed.platform) { cookieFile ->
                     app.ytDlpEngine.fetchMetadata(parsed, cookieFile = cookieFile)
                 }
@@ -297,9 +324,75 @@ private fun DanywhereRoot(
             } catch (e: LoginRequiredException) {
                 loginPrompt = e
             } catch (t: Throwable) {
-                fetchErrorText = YtDlpEngine.extractReadableError(t.message)
+                val rawMsg = t.message.orEmpty()
+                if (YtDlpEngine.isPhotoOnlyMessage(rawMsg) || parsed.platform in listOf(Platform.X, Platform.INSTAGRAM, Platform.PINTEREST)) {
+                    val carousel = runCatching {
+                        app.carouselExtractor.extractPhotos(
+                            url = parsed.url,
+                            platform = parsed.platform,
+                            cookieHeader = cookieHeader,
+                        )
+                    }.getOrNull()
+                    if (carousel != null) {
+                        pendingCarousel = carousel
+                        return@launch
+                    }
+                }
+                fetchErrorText = YtDlpEngine.extractReadableError(rawMsg)
             } finally {
                 fetchStatusText = null
+            }
+        }
+    }
+
+    fun downloadCarouselItems(result: CarouselResult, items: List<CarouselMediaItem>) {
+        if (items.isEmpty()) return
+        pendingCarousel = null
+        scope.launch {
+            fetchStatusText = "Menyimpan ${items.size} foto..."
+            val cookieHeader = CookieExporter.exportCookieHeaderForPlatform(result.platform)
+            val client = OkHttpClient()
+            var savedCount = 0
+            withContext(Dispatchers.IO) {
+                val dir = File(context.cacheDir, "carousel_tmp").apply { mkdirs() }
+                items.forEachIndexed { idx, item ->
+                    runCatching {
+                        val req = Request.Builder().url(item.downloadUrl)
+                            .header(
+                                "User-Agent",
+                                "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36",
+                            )
+                            .apply {
+                                if (!cookieHeader.isNullOrBlank()) header("Cookie", cookieHeader)
+                            }
+                            .build()
+                        client.newCall(req).execute().use { resp ->
+                            if (!resp.isSuccessful) error("HTTP ${resp.code}")
+                            val body = resp.body ?: error("Kosong")
+                            val temp = File(dir, "img_${UUID.randomUUID()}.${item.ext}")
+                            try {
+                                temp.outputStream().use { out -> body.byteStream().copyTo(out) }
+                                val name = "${MediaStoreSaver.sanitizeFileName(result.title)}_${idx + 1}.${item.ext}"
+                                MediaStoreSaver.saveToDownloads(
+                                    context = context,
+                                    sourceFile = temp,
+                                    displayName = name,
+                                    mimeType = item.mimeType,
+                                    relativeSubfolder = settings.downloadFolder,
+                                )
+                                savedCount += 1
+                            } finally {
+                                temp.delete()
+                            }
+                        }
+                    }
+                }
+            }
+            fetchStatusText = null
+            if (savedCount > 0) {
+                snackbarHostState.showSnackbar("$savedCount foto tersimpan di ${settings.downloadFolder}")
+            } else {
+                fetchErrorText = "Gagal download foto. Coba login dulu di Setelan → Akun terhubung."
             }
         }
     }
@@ -434,11 +527,12 @@ private fun DanywhereRoot(
                 .hazeSource(state = hazeState),
         ) {
             StaticAuroraBackground()
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .statusBarsPadding(),
-            ) {
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding(),
+        ) {
                 when {
                     activeLoginPlatform != null -> {
                         val platform = activeLoginPlatform!!
@@ -540,6 +634,7 @@ private fun DanywhereRoot(
                             "browser" -> BrowserScreen(
                                 detector = app.streamDetector,
                                 detectedStreams = detectedStreams,
+                                incognitoMode = settings.browserIncognito,
                                 onStreamsChanged = { detectedStreams = app.streamDetector.listStreams() },
                                 onOpenStreamsSheet = { showStreamsSheet = true },
                                 onOpenManualInput = { showManualInputSheet = true },
@@ -571,6 +666,27 @@ private fun DanywhereRoot(
                                 serverTestMessage = serverTestMessage,
                                 serverTestOk = serverTestOk,
                                 connectedAccounts = connectedAccounts,
+                                browserIncognito = settings.browserIncognito,
+                                cacheClearMessage = cacheClearMessage,
+                                isClearingCache = isClearingCache,
+                                onToggleBrowserIncognito = { enabled ->
+                                    scope.launch {
+                                        app.settingsRepository.setBrowserIncognito(enabled)
+                                        snackbarHostState.showSnackbar(
+                                            if (enabled) "Mode Incognito aktif (no cache)." else "Mode Incognito dimatikan.",
+                                        )
+                                    }
+                                },
+                                onClearBrowserCache = {
+                                    scope.launch {
+                                        isClearingCache = true
+                                        cacheClearMessage = null
+                                        val freed = BrowserCacheHelper.clearBrowserCache(context, includeCookies = false)
+                                        val sizeText = FormatSelector.formatBytesHuman(freed) ?: "0 KB"
+                                        cacheClearMessage = "Cache browser dibersihkan ($sizeText). Login akun tetap aman."
+                                        isClearingCache = false
+                                    }
+                                },
                                 onSaveServerConfig = { url, newApiKey ->
                                     scope.launch {
                                         app.settingsRepository.setServerUrl(url)
@@ -633,7 +749,6 @@ private fun DanywhereRoot(
                         }
                     }
                 }
-            }
         }
 
         val hideChrome = showBackgroundSetup || activeLoginPlatform != null || activeTranscript != null
@@ -671,6 +786,26 @@ private fun DanywhereRoot(
                     hazeState = hazeState,
                     onDismiss = { pendingMetadata = null },
                     onConfirm = { option -> startDownload(meta, option) },
+                    modifier = Modifier
+                        .navigationBarsPadding()
+                        .clickable(enabled = false) {},
+                )
+            }
+        }
+
+        pendingCarousel?.let { carousel ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.55f))
+                    .clickable { pendingCarousel = null },
+                contentAlignment = Alignment.BottomCenter,
+            ) {
+                CarouselOptionsSheet(
+                    result = carousel,
+                    hazeState = hazeState,
+                    onDismiss = { pendingCarousel = null },
+                    onConfirm = { selected -> downloadCarouselItems(carousel, selected) },
                     modifier = Modifier
                         .navigationBarsPadding()
                         .clickable(enabled = false) {},

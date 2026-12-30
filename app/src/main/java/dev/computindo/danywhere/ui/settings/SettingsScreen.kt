@@ -23,6 +23,8 @@ import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -60,6 +62,11 @@ fun SettingsScreen(
     serverTestMessage: String?,
     serverTestOk: Boolean?,
     connectedAccounts: List<ConnectedAccountState>,
+    browserIncognito: Boolean,
+    cacheClearMessage: String?,
+    isClearingCache: Boolean,
+    onToggleBrowserIncognito: (Boolean) -> Unit,
+    onClearBrowserCache: () -> Unit,
     onSaveServerConfig: (url: String, newApiKey: String?) -> Unit,
     onTestServerConnection: (url: String) -> Unit,
     onLoginAccount: (Platform) -> Unit,
@@ -293,7 +300,95 @@ fun SettingsScreen(
             }
         }
 
-        // Section 3: Penyimpanan & sistem
+        // Section 3: Browser & cache
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Browser & cache",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = DanywhereColors.OnSurface.copy(alpha = 0.85f),
+                )
+                FlatPanel(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Text(
+                                    text = "Mode Incognito (no cache)",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = DanywhereColors.OnSurface,
+                                )
+                                Text(
+                                    text = "Browser tidak menyimpan cache/riwayat & otomatis bersih saat ditutup.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = DanywhereColors.OnSurfaceMuted,
+                                )
+                            }
+                            Switch(
+                                checked = browserIncognito,
+                                onCheckedChange = onToggleBrowserIncognito,
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = DanywhereColors.OnAuroraCyan,
+                                    checkedTrackColor = DanywhereColors.AuroraCyan,
+                                    uncheckedThumbColor = DanywhereColors.OnSurfaceMuted,
+                                    uncheckedTrackColor = DanywhereColors.SurfaceContainer,
+                                ),
+                            )
+                        }
+
+                        HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = "Cache browser",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = DanywhereColors.OnSurface,
+                                )
+                                Text(
+                                    text = "Hapus file sampah cache & WebStorage. Login akun tetap aman.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = DanywhereColors.OnSurfaceMuted,
+                                )
+                                if (!cacheClearMessage.isNullOrBlank()) {
+                                    Text(
+                                        text = cacheClearMessage,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = DanywhereColors.AuroraEmerald,
+                                    )
+                                }
+                            }
+                            SettingsPillButton(
+                                label = if (isClearingCache) "Membersihkan..." else "Bersihkan cache",
+                                enabled = !isClearingCache,
+                                accent = false,
+                                onClick = onClearBrowserCache,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Section 4: Penyimpanan & sistem
         item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(

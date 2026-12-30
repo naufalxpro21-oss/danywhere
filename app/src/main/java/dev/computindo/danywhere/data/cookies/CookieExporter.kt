@@ -33,8 +33,8 @@ object CookieExporter {
     fun domainsForPlatform(platform: Platform): List<String> = when (platform) {
         Platform.TIKTOK -> listOf("tiktok.com", "www.tiktok.com")
         Platform.INSTAGRAM -> listOf("instagram.com", "www.instagram.com")
-        Platform.FACEBOOK -> listOf("facebook.com", "www.facebook.com", "m.facebook.com")
-        Platform.THREADS -> listOf("threads.net", "www.threads.net", "threads.com")
+        Platform.FACEBOOK -> listOf("facebook.com", "www.facebook.com", "m.facebook.com", "web.facebook.com")
+        Platform.THREADS -> listOf("threads.net", "www.threads.net", "threads.com", "www.threads.com", "instagram.com", "www.instagram.com")
         Platform.X -> listOf("x.com", "twitter.com")
         Platform.YOUTUBE -> listOf("youtube.com", "www.youtube.com")
         Platform.PINTEREST -> listOf("pinterest.com", "www.pinterest.com")
@@ -132,6 +132,25 @@ object CookieExporter {
             }
         }
         cm.flush()
+    }
+
+    fun exportCookieHeaderForPlatform(platform: Platform): String? {
+        val domains = domainsForPlatform(platform)
+        if (domains.isEmpty()) return null
+        val cm = runCatching { CookieManager.getInstance() }.getOrNull() ?: return null
+        val merged = linkedMapOf<String, String>()
+        domains.forEach { domain ->
+            val raw = cm.getCookie("https://$domain") ?: return@forEach
+            raw.split(";").forEach { part ->
+                val idx = part.indexOf('=')
+                if (idx > 0) {
+                    val name = part.substring(0, idx).trim()
+                    val value = part.substring(idx + 1).trim()
+                    if (name.isNotBlank()) merged[name] = value
+                }
+            }
+        }
+        return if (merged.isEmpty()) null else merged.entries.joinToString("; ") { "${it.key}=${it.value}" }
     }
 
     /**

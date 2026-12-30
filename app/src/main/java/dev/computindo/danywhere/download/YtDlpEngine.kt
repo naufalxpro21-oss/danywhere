@@ -29,6 +29,7 @@ data class YtDlpUpdateResult(
 class LoginRequiredException(
     val sourceUrl: String,
     val platform: Platform,
+    val usedCookies: Boolean = false,
     message: String,
 ) : IllegalStateException(message)
 
@@ -52,11 +53,12 @@ class YtDlpEngine(private val context: Context) {
     suspend fun fetchMetadata(parsed: ParsedLink, cookieFile: File? = null): MediaMetadata {
         ensureInitialized()
         return withContext(Dispatchers.IO) {
+            val hasCookies = cookieFile != null && cookieFile.exists() && cookieFile.length() > 0L
             val request = YoutubeDLRequest(parsed.url).apply {
                 addOption("--no-warnings")
                 addOption("--no-playlist")
-                if (cookieFile != null && cookieFile.exists() && cookieFile.length() > 0L) {
-                    addOption("--cookies", cookieFile.absolutePath)
+                if (hasCookies) {
+                    addOption("--cookies", cookieFile!!.absolutePath)
                 }
             }
             val info: VideoInfo = try {
@@ -64,7 +66,16 @@ class YtDlpEngine(private val context: Context) {
             } catch (t: Throwable) {
                 val readable = extractReadableError(t.message)
                 if (isLoginRequiredMessage(t.message)) {
-                    throw LoginRequiredException(parsed.url, parsed.platform, readable)
+                    throw LoginRequiredException(
+                        sourceUrl = parsed.url,
+                        platform = parsed.platform,
+                        usedCookies = hasCookies,
+                        message = if (hasCookies) {
+                            "Sesi login ${parsed.platform.displayName} mungkin kedaluwarsa atau akun belum punya akses ke konten ini. Coba login ulang di Setelan."
+                        } else {
+                            readable
+                        },
+                    )
                 }
                 throw IllegalStateException(readable, t)
             }
@@ -105,11 +116,12 @@ class YtDlpEngine(private val context: Context) {
         return withContext(Dispatchers.IO) {
             workDir.mkdirs()
             val outTemplate = File(workDir, "${processId}.%(ext)s").absolutePath
+            val hasCookies = cookieFile != null && cookieFile.exists() && cookieFile.length() > 0L
             val request = YoutubeDLRequest(sourceUrl).apply {
                 addOption("--no-warnings")
                 addOption("--no-playlist")
-                if (cookieFile != null && cookieFile.exists() && cookieFile.length() > 0L) {
-                    addOption("--cookies", cookieFile.absolutePath)
+                if (hasCookies) {
+                    addOption("--cookies", cookieFile!!.absolutePath)
                 }
                 addOption("-f", option.ytDlpFormatExpr)
                 addOption("-o", outTemplate)
@@ -129,7 +141,16 @@ class YtDlpEngine(private val context: Context) {
             } catch (t: Throwable) {
                 val readable = extractReadableError(t.message)
                 if (isLoginRequiredMessage(t.message)) {
-                    throw LoginRequiredException(sourceUrl, LinkParser.detectPlatform(sourceUrl), readable)
+                    throw LoginRequiredException(
+                        sourceUrl = sourceUrl,
+                        platform = LinkParser.detectPlatform(sourceUrl),
+                        usedCookies = hasCookies,
+                        message = if (hasCookies) {
+                            "Sesi login mungkin kedaluwarsa atau akun belum punya akses. Coba login ulang di Setelan."
+                        } else {
+                            readable
+                        },
+                    )
                 }
                 throw IllegalStateException(readable, t)
             }
@@ -201,6 +222,15 @@ class YtDlpEngine(private val context: Context) {
     }
 
     companion object {
+        fun isPhotoOnlyMessage(raw: String?): Boolean {
+            if (raw.isNullOrBlank()) return false
+            val low = raw.lowercase()
+            return low.contains("is not a video") ||
+                low.contains("no video formats found") ||
+                low.contains("there is no video") ||
+                low.contains("does not have any video")
+        }
+
         fun isLoginRequiredMessage(raw: String?): Boolean {
             if (raw.isNullOrBlank()) return false
             val low = raw.lowercase()
@@ -210,7 +240,11 @@ class YtDlpEngine(private val context: Context) {
                 low.contains("use --cookies") ||
                 low.contains("private video") ||
                 low.contains("members-only") ||
-                low.contains("not comfortable for some audiences")
+                low.contains("not comfortable for some audiences") ||
+                low.contains("facebook.com/login.php") ||
+                low.contains("instagram.com/accounts/login") ||
+                low.contains("must log in") ||
+                low.contains("cannot parse data") && low.contains("facebook")
         }
 
         fun extractReadableError(raw: String?): String {

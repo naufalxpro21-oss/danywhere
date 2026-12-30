@@ -5,6 +5,8 @@ import dev.computindo.danywhere.data.db.DanywhereDatabase
 import dev.computindo.danywhere.data.repository.DanywhereRepository
 import dev.computindo.danywhere.data.settings.SettingsRepository
 import dev.computindo.danywhere.download.YtDlpEngine
+import dev.computindo.danywhere.download.platform.CarouselExtractor
+import dev.computindo.danywhere.download.platform.ThreadsExtractor
 import dev.computindo.danywhere.sniffer.StreamDetector
 import dev.computindo.danywhere.transcribe.AndroidKeystoreCodec
 import dev.computindo.danywhere.transcribe.CipherCodec
@@ -18,6 +20,10 @@ class DanywhereApp : Application() {
     lateinit var settingsRepository: SettingsRepository
         private set
     lateinit var ytDlpEngine: YtDlpEngine
+        private set
+    lateinit var threadsExtractor: ThreadsExtractor
+        private set
+    lateinit var carouselExtractor: CarouselExtractor
         private set
     lateinit var streamDetector: StreamDetector
         private set
@@ -35,6 +41,8 @@ class DanywhereApp : Application() {
         )
         settingsRepository = SettingsRepository.create(this)
         ytDlpEngine = YtDlpEngine(this)
+        threadsExtractor = ThreadsExtractor()
+        carouselExtractor = CarouselExtractor()
         streamDetector = StreamDetector()
         secureKeyStore = AndroidKeystoreCodec()
         transcriptionClient = TranscriptionClient()

@@ -91,8 +91,14 @@ class CarouselExtractor(
 
     companion object {
         private val DISPLAY_URL_REGEX = Regex(""""display_url"\s*:\s*"(https?:[^"]+)"""")
+        private val TWIMG_REGEX = Regex("""https?://pbs\.twimg\.com/media/[A-Za-z0-9_\-?=&.]+""")
+        private val PINIMG_REGEX = Regex("""https?://i\.pinimg\.com/originals/[A-Za-z0-9_/\-.]+""")
         private val OG_IMAGE_REGEX = Regex(
             """<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']""",
+            RegexOption.IGNORE_CASE,
+        )
+        private val OG_IMAGE_REV_REGEX = Regex(
+            """<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image["']""",
             RegexOption.IGNORE_CASE,
         )
 
@@ -102,11 +108,28 @@ class CarouselExtractor(
                 val clean = m.groupValues[1]
                     .replace("\\/", "/")
                     .replace("\\u0026", "&")
-                found.add(clean)
+                if (!clean.contains("static.cdninstagram.com") && !clean.contains("rsrc.php")) {
+                    found.add(clean)
+                }
             }
             if (found.isEmpty()) {
-                OG_IMAGE_REGEX.findAll(html).forEach { m ->
-                    found.add(m.groupValues[1].replace("&amp;", "&"))
+                TWIMG_REGEX.findAll(html).forEach { m ->
+                    val raw = m.value.replace("&amp;", "&").substringBefore("&name=")
+                    found.add(if (raw.contains("?")) "$raw&name=orig" else "$raw?format=jpg&name=orig")
+                }
+            }
+            if (found.isEmpty()) {
+                PINIMG_REGEX.findAll(html).forEach { m ->
+                    found.add(m.value)
+                }
+            }
+            if (found.isEmpty()) {
+                val ogMatches = OG_IMAGE_REGEX.findAll(html) + OG_IMAGE_REV_REGEX.findAll(html)
+                ogMatches.forEach { m ->
+                    val clean = m.groupValues[1].replace("&amp;", "&").replace("\\u0026", "&")
+                    if (!clean.contains("static.cdninstagram.com") && !clean.contains("rsrc.php")) {
+                        found.add(clean)
+                    }
                 }
             }
             return found.toList()

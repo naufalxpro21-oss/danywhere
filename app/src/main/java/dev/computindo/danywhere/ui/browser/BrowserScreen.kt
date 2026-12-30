@@ -7,6 +7,7 @@ import android.webkit.ServiceWorkerController
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.background
@@ -39,6 +40,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -64,6 +66,7 @@ import dev.computindo.danywhere.ui.theme.MonoSmallStyle
 fun BrowserScreen(
     detector: StreamDetector,
     detectedStreams: List<DetectedStream>,
+    incognitoMode: Boolean,
     onStreamsChanged: () -> Unit,
     onOpenStreamsSheet: () -> Unit,
     onOpenManualInput: () -> Unit,
@@ -75,6 +78,23 @@ fun BrowserScreen(
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var canGoBack by remember { mutableStateOf(false) }
     var canGoForward by remember { mutableStateOf(false) }
+
+    DisposableEffect(incognitoMode) {
+        onDispose {
+            webViewRef?.let { wv ->
+                runCatching {
+                    wv.stopLoading()
+                    if (incognitoMode) {
+                        wv.clearCache(true)
+                        wv.clearHistory()
+                        wv.clearFormData()
+                    }
+                    wv.destroy()
+                }
+            }
+            webViewRef = null
+        }
+    }
 
     fun navigate(raw: String) {
         val trimmed = raw.trim()
@@ -168,6 +188,13 @@ fun BrowserScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
+                        if (incognitoMode) {
+                            Text(
+                                text = "Incognito",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = DanywhereColors.AuroraViolet,
+                            )
+                        }
                         Icon(
                             imageVector = Icons.Rounded.Terminal,
                             contentDescription = null,
@@ -241,13 +268,20 @@ fun BrowserScreen(
                             settings.javaScriptEnabled = true
                             settings.domStorageEnabled = true
                             settings.mediaPlaybackRequiresUserGesture = false
+                            if (incognitoMode) {
+                                settings.cacheMode = WebSettings.LOAD_NO_CACHE
+                                @Suppress("DEPRECATION")
+                                settings.saveFormData = false
+                            } else {
+                                settings.cacheMode = WebSettings.LOAD_DEFAULT
+                            }
 
                             runCatching {
                                 ServiceWorkerController.getInstance().setServiceWorkerClient(
                                     object : ServiceWorkerClient() {
                                         override fun shouldInterceptRequest(request: WebResourceRequest?): WebResourceResponse? {
                                             val reqUrl = request?.url?.toString()
-                                            if (reqUrl != null) {
+                                            if (reqUrl != null && StreamDetector.isCandidateMediaUrl(reqUrl)) {
                                                 val added = detector.inspect(
                                                     url = reqUrl,
                                                     requestHeaders = request.requestHeaders ?: emptyMap(),
@@ -272,7 +306,7 @@ fun BrowserScreen(
                                     request: WebResourceRequest?,
                                 ): WebResourceResponse? {
                                     val reqUrl = request?.url?.toString()
-                                    if (reqUrl != null) {
+                                    if (reqUrl != null && StreamDetector.isCandidateMediaUrl(reqUrl)) {
                                         val added = detector.inspect(
                                             url = reqUrl,
                                             requestHeaders = request.requestHeaders ?: emptyMap(),
