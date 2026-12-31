@@ -66,4 +66,29 @@ class AppUpdaterTest {
             ),
         )
     }
+
+    @Test
+    fun parsesLatestTagAndExpandedAssetsHtmlFallback() {
+        assertEquals(
+            "v0.1.7",
+            AppUpdater.parseLatestTagFromLocation("https://github.com/naufalxpro21-oss/danywhere/releases/tag/v0.1.7"),
+        )
+        assertNull(AppUpdater.parseLatestTagFromLocation("https://github.com/naufalxpro21-oss/danywhere/releases"))
+
+        val html = """
+            <ul>
+              <li><a href="/naufalxpro21-oss/danywhere/releases/download/v0.1.7/app-release.apk">app-release.apk</a></li>
+              <li><a href="/naufalxpro21-oss/danywhere/archive/refs/tags/v0.1.7.zip">Source code</a></li>
+            </ul>
+        """.trimIndent()
+        val info = AppUpdater.parseExpandedAssetsHtml("v0.1.7", html)
+        assertNotNull(info)
+        assertEquals("v0.1.7", info!!.tagName)
+        assertEquals("0.1.7", info.versionName)
+        assertEquals("app-release.apk", info.apkAsset.name)
+        assertEquals(
+            "https://github.com/naufalxpro21-oss/danywhere/releases/download/v0.1.7/app-release.apk",
+            info.apkAsset.downloadUrl,
+        )
+    }
 }

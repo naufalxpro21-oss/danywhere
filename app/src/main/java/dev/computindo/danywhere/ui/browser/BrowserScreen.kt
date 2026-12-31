@@ -2,7 +2,9 @@ package dev.computindo.danywhere.ui.browser
 
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
+import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.ServiceWorkerClient
 import android.webkit.ServiceWorkerController
 import android.webkit.WebChromeClient
@@ -44,8 +46,6 @@ import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Shield
-import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -53,6 +53,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -64,12 +65,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import dev.chrisbanes.haze.HazeState
+import dev.computindo.danywhere.R
 import dev.computindo.danywhere.sniffer.DetectedStream
 import dev.computindo.danywhere.sniffer.StreamDetector
 import dev.computindo.danywhere.ui.theme.DanywhereColors
@@ -108,7 +111,8 @@ fun BrowserScreen(
     var homeForwardUrl by remember { mutableStateOf<String?>(null) }
     var loadProgress by remember { mutableIntStateOf(0) }
     val currentUrlRef = remember { AtomicReference<String?>(null) }
-    var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    val webViewRef = remember { AtomicReference<WebView?>(null) }
+    var webViewGeneration by remember { mutableIntStateOf(0) }
     var canGoBack by remember { mutableStateOf(false) }
     var canGoForward by remember { mutableStateOf(false) }
 
@@ -117,13 +121,14 @@ fun BrowserScreen(
         if (!last.isNullOrBlank()) {
             homeForwardUrl = last
         }
-        webViewRef?.let { wv ->
+        webViewRef.getAndSet(null)?.let { wv ->
             runCatching {
                 wv.stopLoading()
+                (wv.parent as? ViewGroup)?.removeView(wv)
                 wv.destroy()
             }
         }
-        webViewRef = null
+        webViewGeneration += 1
         addressText = ""
         currentLoadedUrl = null
         currentUrlRef.set(null)
@@ -137,21 +142,23 @@ fun BrowserScreen(
     }
 
     fun resetBrowserTab(clearStorageAndCache: Boolean) {
-        webViewRef?.let { wv ->
+        webViewRef.getAndSet(null)?.let { wv ->
             runCatching {
                 wv.stopLoading()
-                wv.loadUrl("about:blank")
                 if (clearStorageAndCache) {
                     wv.clearCache(true)
                     wv.clearHistory()
                     wv.clearFormData()
-                    WebStorage.getInstance().deleteAllData()
                 }
+                (wv.parent as? ViewGroup)?.removeView(wv)
+                wv.destroy()
             }
         }
         if (clearStorageAndCache) {
+            runCatching { WebStorage.getInstance().deleteAllData() }
             homeForwardUrl = null
         }
+        webViewGeneration += 1
         addressText = ""
         currentLoadedUrl = null
         currentUrlRef.set(null)
@@ -171,7 +178,7 @@ fun BrowserScreen(
     }
 
     LaunchedEffect(incognitoMode) {
-        webViewRef?.settings?.let { s ->
+        webViewRef.get()?.settings?.let { s ->
             if (incognitoMode) {
                 s.cacheMode = WebSettings.LOAD_NO_CACHE
                 @Suppress("DEPRECATION")
@@ -185,21 +192,23 @@ fun BrowserScreen(
 
     DisposableEffect(Unit) {
         onDispose {
-            webViewRef?.let { wv ->
+            if (incognitoMode) {
+                runCatching { WebStorage.getInstance().deleteAllData() }
+                detector.clear()
+                onStreamsChanged()
+            }
+            webViewRef.getAndSet(null)?.let { wv ->
                 runCatching {
                     wv.stopLoading()
                     if (incognitoMode) {
                         wv.clearCache(true)
                         wv.clearHistory()
                         wv.clearFormData()
-                        WebStorage.getInstance().deleteAllData()
-                        detector.clear()
-                        onStreamsChanged()
                     }
+                    (wv.parent as? ViewGroup)?.removeView(wv)
                     wv.destroy()
                 }
             }
-            webViewRef = null
         }
     }
 
@@ -223,7 +232,7 @@ fun BrowserScreen(
         onStreamsChanged()
         focusManager.clearFocus()
         keyboardController?.hide()
-        webViewRef?.loadUrl(url)
+        webViewRef.get()?.loadUrl(url)
     }
 
     LaunchedEffect(pendingOpenUrl) {
@@ -234,7 +243,7 @@ fun BrowserScreen(
     }
 
     BackHandler(enabled = isVisible && currentLoadedUrl != null) {
-        val wv = webViewRef
+        val wv = webViewRef.get()
         if (wv != null && wv.canGoBack()) {
             wv.goBack()
             canGoBack = true
@@ -270,12 +279,21 @@ fun BrowserScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Icon(
-                        imageVector = if (incognitoMode) Icons.Rounded.Shield else Icons.Rounded.Search,
-                        contentDescription = null,
-                        tint = if (incognitoMode) DanywhereColors.AuroraViolet else DanywhereColors.OnSurfaceMuted,
-                        modifier = Modifier.size(18.dp),
-                    )
+                    if (incognitoMode) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_incognito),
+                            contentDescription = "Mode Incognito",
+                            tint = DanywhereColors.AuroraViolet,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.Search,
+                            contentDescription = null,
+                            tint = DanywhereColors.OnSurfaceMuted,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
                     Box(modifier = Modifier.weight(1f)) {
                         if (addressText.isEmpty()) {
                             Text(
@@ -321,10 +339,10 @@ fun BrowserScreen(
                                 .clip(CircleShape)
                                 .clickable {
                                     if (loadProgress in 1..99) {
-                                        webViewRef?.stopLoading()
+                                        webViewRef.get()?.stopLoading()
                                         loadProgress = 0
                                     } else {
-                                        webViewRef?.reload()
+                                        webViewRef.get()?.reload()
                                     }
                                 },
                             contentAlignment = Alignment.Center,
@@ -348,7 +366,7 @@ fun BrowserScreen(
                     val forwardEnabled = canGoForward || (currentLoadedUrl == null && homeForwardUrl != null)
                     Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
                         BrowserIconBtn(Icons.Rounded.ArrowBack, "Kembali", backEnabled) {
-                            val wv = webViewRef
+                            val wv = webViewRef.get()
                             if (wv != null && wv.canGoBack()) {
                                 wv.goBack()
                                 canGoBack = true
@@ -358,7 +376,7 @@ fun BrowserScreen(
                             }
                         }
                         BrowserIconBtn(Icons.Rounded.ArrowForward, "Maju", forwardEnabled) {
-                            val wv = webViewRef
+                            val wv = webViewRef.get()
                             if (currentLoadedUrl == null && homeForwardUrl != null) {
                                 val next = homeForwardUrl!!
                                 homeForwardUrl = null
@@ -375,7 +393,7 @@ fun BrowserScreen(
                         BrowserIconBtn(
                             Icons.Rounded.LocalFireDepartment,
                             "Burn tab & cache",
-                            currentLoadedUrl != null || detectedStreams.isNotEmpty(),
+                            currentLoadedUrl != null || detectedStreams.isNotEmpty() || homeForwardUrl != null,
                         ) {
                             resetBrowserTab(clearStorageAndCache = true)
                             onBurnData()
@@ -383,41 +401,39 @@ fun BrowserScreen(
                     }
 
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         if (incognitoMode) {
-                            Text(
-                                text = "Incognito",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = DanywhereColors.AuroraViolet,
+                            Box(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(DanywhereColors.AuroraViolet.copy(alpha = 0.14f))
-                                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                            )
+                                    .size(34.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(DanywhereColors.AuroraViolet.copy(alpha = 0.14f)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_incognito),
+                                    contentDescription = "Mode Incognito",
+                                    tint = DanywhereColors.AuroraViolet,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
                         }
-                        Row(
+                        Box(
                             modifier = Modifier
-                                .defaultMinSize(minHeight = 34.dp)
+                                .size(34.dp)
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(DanywhereColors.Surface.copy(alpha = 0.90f))
                                 .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(10.dp))
-                                .clickable(onClick = onOpenManualInput)
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                .clickable(onClick = onOpenManualInput),
+                            contentAlignment = Alignment.Center,
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Terminal,
-                                contentDescription = null,
+                                painter = painterResource(R.drawable.ic_code),
+                                contentDescription = "cURL / M3U8",
                                 tint = DanywhereColors.AuroraCyan,
-                                modifier = Modifier.size(15.dp),
-                            )
-                            Text(
-                                text = "cURL / M3U8",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = DanywhereColors.AuroraCyan,
+                                modifier = Modifier.size(18.dp),
                             )
                         }
                     }
@@ -492,7 +508,7 @@ fun BrowserScreen(
                     }
 
                     Text(
-                        text = "Punya link M3U8 atau cURL? Ketuk tombol cURL / M3U8 di atas.",
+                        text = "Punya link M3U8 atau cURL? Ketuk ikon kode di atas.",
                         style = MaterialTheme.typography.bodySmall,
                         color = DanywhereColors.OnSurfaceMuted,
                         textAlign = TextAlign.Center,
@@ -500,129 +516,171 @@ fun BrowserScreen(
                     )
                 }
             } else {
-                AndroidView(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(bottom = 96.dp),
-                    factory = { ctx ->
-                        WebView(ctx).apply {
-                            val cm = CookieManager.getInstance()
-                            cm.setAcceptCookie(true)
-                            cm.setAcceptThirdPartyCookies(this, true)
-                            val userAgent = settings.userAgentString
-                            settings.javaScriptEnabled = true
-                            settings.domStorageEnabled = true
-                            settings.mediaPlaybackRequiresUserGesture = false
-                            if (incognitoMode) {
-                                settings.cacheMode = WebSettings.LOAD_NO_CACHE
-                                @Suppress("DEPRECATION")
-                                settings.saveFormData = false
-                            } else {
-                                settings.cacheMode = WebSettings.LOAD_DEFAULT
-                            }
-
-                            runCatching {
-                                ServiceWorkerController.getInstance().setServiceWorkerClient(
-                                    object : ServiceWorkerClient() {
-                                        override fun shouldInterceptRequest(request: WebResourceRequest?): WebResourceResponse? {
-                                            val reqUrl = request?.url?.toString()
-                                            if (reqUrl != null && StreamDetector.isCandidateMediaUrl(reqUrl)) {
-                                                val added = detector.inspect(
-                                                    url = reqUrl,
-                                                    requestHeaders = request.requestHeaders ?: emptyMap(),
-                                                    fallbackUserAgent = userAgent,
-                                                    fallbackReferer = currentUrlRef.get(),
-                                                    cookieHeader = runCatching { cm.getCookie(reqUrl) }.getOrNull(),
-                                                )
-                                                if (added != null) {
-                                                    post { onStreamsChanged() }
-                                                }
-                                            }
-                                            return super.shouldInterceptRequest(request)
-                                        }
-                                    },
+                key(webViewGeneration) {
+                    AndroidView(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(bottom = 96.dp),
+                        factory = { ctx ->
+                            WebView(ctx).apply {
+                                layoutParams = ViewGroup.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
                                 )
-                            }
-
-                            webChromeClient = object : WebChromeClient() {
-                                override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                                    super.onProgressChanged(view, newProgress)
-                                    loadProgress = newProgress.coerceIn(0, 100)
+                                val cm = CookieManager.getInstance()
+                                cm.setAcceptCookie(true)
+                                cm.setAcceptThirdPartyCookies(this, true)
+                                val userAgent = settings.userAgentString
+                                settings.javaScriptEnabled = true
+                                settings.domStorageEnabled = true
+                                settings.mediaPlaybackRequiresUserGesture = false
+                                settings.useWideViewPort = true
+                                settings.loadWithOverviewMode = true
+                                settings.javaScriptCanOpenWindowsAutomatically = false
+                                settings.setSupportMultipleWindows(false)
+                                if (incognitoMode) {
+                                    settings.cacheMode = WebSettings.LOAD_NO_CACHE
+                                    @Suppress("DEPRECATION")
+                                    settings.saveFormData = false
+                                } else {
+                                    settings.cacheMode = WebSettings.LOAD_DEFAULT
                                 }
-                            }
-                            webViewClient = object : WebViewClient() {
-                                override fun shouldInterceptRequest(
-                                    view: WebView?,
-                                    request: WebResourceRequest?,
-                                ): WebResourceResponse? {
-                                    val reqUrl = request?.url?.toString()
-                                    if (reqUrl != null && StreamDetector.isCandidateMediaUrl(reqUrl)) {
-                                        val added = detector.inspect(
-                                            url = reqUrl,
-                                            requestHeaders = request.requestHeaders ?: emptyMap(),
-                                            fallbackUserAgent = userAgent,
-                                            fallbackReferer = currentUrlRef.get(),
-                                            cookieHeader = runCatching { cm.getCookie(reqUrl) }.getOrNull(),
-                                        )
-                                        if (added != null) {
-                                            view?.post { onStreamsChanged() }
+
+                                runCatching {
+                                    ServiceWorkerController.getInstance().setServiceWorkerClient(
+                                        object : ServiceWorkerClient() {
+                                            override fun shouldInterceptRequest(request: WebResourceRequest?): WebResourceResponse? {
+                                                val reqUrl = request?.url?.toString()
+                                                if (reqUrl != null && StreamDetector.isCandidateMediaUrl(reqUrl)) {
+                                                    val added = detector.inspect(
+                                                        url = reqUrl,
+                                                        requestHeaders = request.requestHeaders ?: emptyMap(),
+                                                        fallbackUserAgent = userAgent,
+                                                        fallbackReferer = currentUrlRef.get(),
+                                                        cookieHeader = runCatching { cm.getCookie(reqUrl) }.getOrNull(),
+                                                    )
+                                                    if (added != null) {
+                                                        post { onStreamsChanged() }
+                                                    }
+                                                }
+                                                return super.shouldInterceptRequest(request)
+                                            }
+                                        },
+                                    )
+                                }
+
+                                webChromeClient = object : WebChromeClient() {
+                                    override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                                        super.onProgressChanged(view, newProgress)
+                                        loadProgress = newProgress.coerceIn(0, 100)
+                                    }
+                                }
+                                webViewClient = object : WebViewClient() {
+                                    override fun shouldOverrideUrlLoading(
+                                        view: WebView?,
+                                        request: WebResourceRequest?,
+                                    ): Boolean {
+                                        val target = request?.url?.toString()
+                                        return when (val action = WebViewNavigationHelper.classifyNavigation(target)) {
+                                            NavigationAction.Allow -> false
+                                            is NavigationAction.LoadFallback -> {
+                                                view?.loadUrl(action.url)
+                                                true
+                                            }
+                                            NavigationAction.Block -> true
                                         }
                                     }
-                                    return super.shouldInterceptRequest(view, request)
-                                }
 
-                                override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
-                                    super.doUpdateVisitedHistory(view, url, isReload)
-                                    if (url == "about:blank") {
-                                        currentUrlRef.set(null)
-                                        addressText = ""
-                                        currentLoadedUrl = null
-                                    } else if (!url.isNullOrBlank()) {
-                                        currentUrlRef.set(url)
-                                        addressText = url
-                                        currentLoadedUrl = url
+                                    override fun shouldInterceptRequest(
+                                        view: WebView?,
+                                        request: WebResourceRequest?,
+                                    ): WebResourceResponse? {
+                                        val reqUrl = request?.url?.toString()
+                                        if (reqUrl != null && StreamDetector.isCandidateMediaUrl(reqUrl)) {
+                                            val added = detector.inspect(
+                                                url = reqUrl,
+                                                requestHeaders = request.requestHeaders ?: emptyMap(),
+                                                fallbackUserAgent = userAgent,
+                                                fallbackReferer = currentUrlRef.get(),
+                                                cookieHeader = runCatching { cm.getCookie(reqUrl) }.getOrNull(),
+                                            )
+                                            if (added != null) {
+                                                view?.post { onStreamsChanged() }
+                                            }
+                                        }
+                                        return super.shouldInterceptRequest(view, request)
                                     }
-                                    canGoBack = view?.canGoBack() == true || currentLoadedUrl != null
-                                    canGoForward = view?.canGoForward() == true || (currentLoadedUrl == null && homeForwardUrl != null)
-                                }
 
-                                override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                                    super.onPageStarted(view, url, favicon)
-                                    if (url == "about:blank") {
-                                        currentUrlRef.set(null)
-                                        addressText = ""
-                                        currentLoadedUrl = null
-                                    } else if (!url.isNullOrBlank()) {
-                                        currentUrlRef.set(url)
-                                        addressText = url
-                                        currentLoadedUrl = url
+                                    override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
+                                        super.doUpdateVisitedHistory(view, url, isReload)
+                                        if (url == "about:blank") {
+                                            currentUrlRef.set(null)
+                                            addressText = ""
+                                            currentLoadedUrl = null
+                                        } else if (!url.isNullOrBlank()) {
+                                            currentUrlRef.set(url)
+                                            addressText = url
+                                            currentLoadedUrl = url
+                                        }
+                                        canGoBack = view?.canGoBack() == true || currentLoadedUrl != null
+                                        canGoForward = view?.canGoForward() == true || (currentLoadedUrl == null && homeForwardUrl != null)
                                     }
-                                    canGoBack = view?.canGoBack() == true || currentLoadedUrl != null
-                                    canGoForward = view?.canGoForward() == true || (currentLoadedUrl == null && homeForwardUrl != null)
-                                }
 
-                                override fun onPageFinished(view: WebView?, url: String?) {
-                                    super.onPageFinished(view, url)
-                                    if (url == "about:blank") {
-                                        currentUrlRef.set(null)
-                                        addressText = ""
-                                        currentLoadedUrl = null
-                                    } else if (!url.isNullOrBlank()) {
-                                        currentUrlRef.set(url)
-                                        addressText = url
-                                        currentLoadedUrl = url
+                                    override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                                        super.onPageStarted(view, url, favicon)
+                                        if (url == "about:blank") {
+                                            currentUrlRef.set(null)
+                                            addressText = ""
+                                            currentLoadedUrl = null
+                                        } else if (!url.isNullOrBlank()) {
+                                            currentUrlRef.set(url)
+                                            addressText = url
+                                            currentLoadedUrl = url
+                                        }
+                                        canGoBack = view?.canGoBack() == true || currentLoadedUrl != null
+                                        canGoForward = view?.canGoForward() == true || (currentLoadedUrl == null && homeForwardUrl != null)
                                     }
-                                    loadProgress = 100
-                                    canGoBack = view?.canGoBack() == true || currentLoadedUrl != null
-                                    canGoForward = view?.canGoForward() == true || (currentLoadedUrl == null && homeForwardUrl != null)
-                                    runCatching { cm.flush() }
+
+                                    override fun onPageFinished(view: WebView?, url: String?) {
+                                        super.onPageFinished(view, url)
+                                        if (url == "about:blank") {
+                                            currentUrlRef.set(null)
+                                            addressText = ""
+                                            currentLoadedUrl = null
+                                        } else if (!url.isNullOrBlank()) {
+                                            currentUrlRef.set(url)
+                                            addressText = url
+                                            currentLoadedUrl = url
+                                        }
+                                        loadProgress = 100
+                                        canGoBack = view?.canGoBack() == true || currentLoadedUrl != null
+                                        canGoForward = view?.canGoForward() == true || (currentLoadedUrl == null && homeForwardUrl != null)
+                                        runCatching { cm.flush() }
+                                    }
+
+                                    override fun onRenderProcessGone(
+                                        view: WebView?,
+                                        detail: RenderProcessGoneDetail?,
+                                    ): Boolean {
+                                        webViewRef.compareAndSet(view, null)
+                                        webViewGeneration += 1
+                                        return true
+                                    }
                                 }
+                                webViewRef.set(this)
+                                currentLoadedUrl?.let { loadUrl(it) }
                             }
-                            webViewRef = this
-                            currentLoadedUrl?.let { loadUrl(it) }
-                        }
-                    },
-                )
+                        },
+                        onRelease = { wv ->
+                            webViewRef.compareAndSet(wv, null)
+                            runCatching {
+                                wv.stopLoading()
+                                (wv.parent as? ViewGroup)?.removeView(wv)
+                                wv.destroy()
+                            }
+                        },
+                    )
+                }
             }
         }
 

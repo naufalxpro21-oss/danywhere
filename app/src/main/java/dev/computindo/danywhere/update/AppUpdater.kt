@@ -38,15 +38,68 @@ sealed interface UpdateCheckResult {
 }
 
 object AppUpdater {
-    const val REPO_LATEST_RELEASE_URL =
+    const val REPO_LATEST_RELEASE_API_URL =
         "https://api.github.com/repos/naufalxpro21-oss/danywhere/releases/latest"
+    const val REPO_LATEST_RELEASE_WEB_URL =
+        "https://github.com/naufalxpro21-oss/danywhere/releases/latest"
+    const val REPO_EXPANDED_ASSETS_BASE_URL =
+        "https://github.com/naufalxpro21-oss/danywhere/releases/expanded_assets"
     private const val UPDATES_DIR = "apk_updates"
+    private val APK_HREF_REGEX = Regex(
+        "href=\"(/naufalxpro21-oss/danywhere/releases/download/[^\"]+\\.apk)\"",
+        RegexOption.IGNORE_CASE,
+    )
 
     private val client = OkHttpClient.Builder()
         .followRedirects(true)
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(25, TimeUnit.SECONDS)
         .build()
+
+    private val noRedirectClient = client.newBuilder()
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .build()
+
+    fun parseLatestTagFromLocation(locationHeader: String?): String? {
+        val loc = locationHeader?.trim().orEmpty()
+        if (!loc.contains("/releases/tag/")) return null
+        return loc.substringAfterLast("/releases/tag/")
+            .substringBefore("?")
+            .substringBefore("#")
+            .trim()
+            .takeIf { it.isNotBlank() }
+    }
+
+    fun parseExpandedAssetsHtml(tag: String, html: String): AppReleaseInfo? {
+        val apkAssets = APK_HREF_REGEX.findAll(html)
+            .map { m ->
+                val path = m.groupValues[1]
+                val name = path.substringAfterLast("/")
+                ReleaseAsset(
+                    name = name,
+                    downloadUrl = "https://github.com$path",
+                    sizeBytes = 0L,
+                )
+            }
+            .distinctBy { it.downloadUrl }
+            .toList()
+        val chosen = apkAssets.firstOrNull {
+            it.name.contains("arm64", ignoreCase = true) && it.name.contains("release", ignoreCase = true)
+        } ?: apkAssets.firstOrNull {
+            it.name.contains("arm64", ignoreCase = true)
+        } ?: apkAssets.firstOrNull {
+            it.name.contains("release", ignoreCase = true)
+        } ?: apkAssets.firstOrNull() ?: return null
+
+        return AppReleaseInfo(
+            tagName = tag,
+            versionName = normalizeVersion(tag),
+            releaseNotes = "",
+            htmlUrl = "https://github.com/naufalxpro21-oss/danywhere/releases/tag/$tag",
+            apkAsset = chosen,
+        )
+    }
 
     fun normalizeVersion(raw: String): String =
         raw.trim().removePrefix("v").removePrefix("V").substringBefore("-").trim()
@@ -97,31 +150,79 @@ object AppUpdater {
 
     suspend fun checkForUpdate(currentVersion: String): UpdateCheckResult = withContext(Dispatchers.IO) {
         val req = Request.Builder()
-            .url(REPO_LATEST_RELEASE_URL)
+            .url(REPO_LATEST_RELEASE_API_URL)
             .header("Accept", "application/vnd.github+json")
             .header("User-Agent", "Danywhere/$currentVersion")
             .build()
-        runCatching {
+        var apiErrorMessage: String? = null
+        val apiResult = runCatching {
             client.newCall(req).execute().use { resp ->
-                if (resp.code == 404) {
-                    return@use UpdateCheckResult.NoReleaseYet(
+                when {
+                    resp.code == 404 -> UpdateCheckResult.NoReleaseYet(
                         "Belum ada rilis publik di GitHub Releases.",
                     )
-                }
-                if (!resp.isSuccessful) {
-                    return@use UpdateCheckResult.Error("Gagal cek update (HTTP ${resp.code}).")
-                }
-                val body = resp.body?.string().orEmpty()
-                val info = parseLatestRelease(body)
-                    ?: return@use UpdateCheckResult.NoReleaseYet("Belum ada file APK pada rilis terbaru.")
-                if (isNewerVersion(currentVersion, info.tagName)) {
-                    UpdateCheckResult.UpdateAvailable(info)
-                } else {
-                    UpdateCheckResult.UpToDate(currentVersion)
+                    resp.code == 403 || resp.code == 429 -> {
+                        apiErrorMessage = "HTTP ${resp.code}"
+                        null
+                    }
+                    !resp.isSuccessful -> {
+                        apiErrorMessage = "HTTP ${resp.code}"
+                        null
+                    }
+                    else -> {
+                        val body = resp.body?.string().orEmpty()
+                        val info = parseLatestRelease(body)
+                            ?: return@use UpdateCheckResult.NoReleaseYet("Belum ada file APK pada rilis terbaru.")
+                        if (isNewerVersion(currentVersion, info.tagName)) {
+                            UpdateCheckResult.UpdateAvailable(info)
+                        } else {
+                            UpdateCheckResult.UpToDate(currentVersion)
+                        }
+                    }
                 }
             }
-        }.getOrElse { err ->
-            UpdateCheckResult.Error("Gagal cek update: ${err.message ?: "koneksi bermasalah"}")
+        }
+        apiResult.getOrNull()?.let { return@withContext it }
+
+        // Fallback via GitHub web redirect + expanded_assets HTML (no REST API rate limit)
+        val webResult = runCatching {
+            fetchLatestReleaseViaWeb(currentVersion)
+        }
+        webResult.getOrNull()?.let { info ->
+            return@withContext if (isNewerVersion(currentVersion, info.tagName)) {
+                UpdateCheckResult.UpdateAvailable(info)
+            } else {
+                UpdateCheckResult.UpToDate(currentVersion)
+            }
+        }
+
+        val errDetail = apiErrorMessage
+            ?: apiResult.exceptionOrNull()?.message
+            ?: webResult.exceptionOrNull()?.message
+            ?: "koneksi bermasalah"
+        UpdateCheckResult.Error("Gagal cek update ($errDetail).")
+    }
+
+    private fun fetchLatestReleaseViaWeb(currentVersion: String): AppReleaseInfo? {
+        val redirectReq = Request.Builder()
+            .url(REPO_LATEST_RELEASE_WEB_URL)
+            .header("User-Agent", "Danywhere/$currentVersion")
+            .head()
+            .build()
+        val tag = noRedirectClient.newCall(redirectReq).execute().use { resp ->
+            val loc = resp.header("Location")
+            parseLatestTagFromLocation(loc)
+                ?: parseLatestTagFromLocation(resp.request.url.toString())
+        } ?: return null
+
+        val assetsReq = Request.Builder()
+            .url("$REPO_EXPANDED_ASSETS_BASE_URL/$tag")
+            .header("User-Agent", "Danywhere/$currentVersion")
+            .build()
+        return client.newCall(assetsReq).execute().use { resp ->
+            if (!resp.isSuccessful) return@use null
+            val html = resp.body?.string().orEmpty()
+            parseExpandedAssetsHtml(tag, html)
         }
     }
 

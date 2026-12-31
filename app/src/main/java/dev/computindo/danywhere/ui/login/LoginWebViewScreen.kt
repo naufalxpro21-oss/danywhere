@@ -1,10 +1,18 @@
 package dev.computindo.danywhere.ui.login
 
 import android.annotation.SuppressLint
+import android.graphics.Bitmap
+import android.graphics.Color as AndroidColor
+import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -15,6 +23,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -22,14 +33,16 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -37,11 +50,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import dev.computindo.danywhere.data.cookies.CookieExporter
 import dev.computindo.danywhere.download.Platform
+import dev.computindo.danywhere.ui.browser.NavigationAction
+import dev.computindo.danywhere.ui.browser.WebViewNavigationHelper
 import dev.computindo.danywhere.ui.theme.DanywhereColors
+import java.util.concurrent.atomic.AtomicReference
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -51,23 +68,37 @@ fun LoginWebViewScreen(
     onCancel: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val startUrl = CookieExporter.loginUrlForPlatform(platform)
-    var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    val startUrl = remember(platform) { CookieExporter.loginUrlForPlatform(platform) }
+    val webViewRef = remember { AtomicReference<WebView?>(null) }
+    var webViewGeneration by remember(platform) { mutableIntStateOf(0) }
+    var loadProgress by remember(platform) { mutableIntStateOf(0) }
+    var loadError by remember(platform) { mutableStateOf<String?>(null) }
     var sessionDetected by remember(platform) {
-        mutableStateOf(CookieExporter.hasSessionCookie(platform))
+        mutableStateOf(runCatching { CookieExporter.hasSessionCookie(platform) }.getOrDefault(false))
     }
     var showIncompleteDialog by remember { mutableStateOf(false) }
 
-    DisposableEffect(platform) {
-        onDispose {
-            runCatching { CookieManager.getInstance().flush() }
-            webViewRef?.let { wv ->
-                runCatching {
-                    wv.stopLoading()
-                    wv.destroy()
-                }
-            }
-            webViewRef = null
+    fun refreshSessionFlag() {
+        sessionDetected = runCatching { CookieExporter.hasSessionCookie(platform) }.getOrDefault(false)
+    }
+
+    fun reloadFresh() {
+        loadError = null
+        loadProgress = 0
+        val wv = webViewRef.get()
+        if (wv != null) {
+            runCatching { wv.reload() }.onFailure { webViewGeneration += 1 }
+        } else {
+            webViewGeneration += 1
+        }
+    }
+
+    BackHandler {
+        val wv = webViewRef.get()
+        if (wv != null && wv.canGoBack()) {
+            wv.goBack()
+        } else {
+            onCancel()
         }
     }
 
@@ -102,20 +133,22 @@ fun LoginWebViewScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(DanywhereColors.Background),
+            .background(DanywhereColors.Background)
+            .navigationBarsPadding()
+            .imePadding(),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(DanywhereColors.Surface.copy(alpha = 0.94f))
                 .border(1.dp, Color.White.copy(alpha = 0.08f))
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Box(
                 modifier = Modifier
-                    .size(44.dp)
+                    .size(40.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .background(Color.White.copy(alpha = 0.08f))
                     .clickable(onClick = onCancel),
@@ -154,6 +187,21 @@ fun LoginWebViewScreen(
                 }
             }
 
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable { reloadFresh() },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Refresh,
+                    contentDescription = "Muat ulang",
+                    tint = DanywhereColors.OnSurface,
+                    modifier = Modifier.size(19.dp),
+                )
+            }
+
             Row(
                 modifier = Modifier
                     .defaultMinSize(minHeight = 40.dp)
@@ -170,7 +218,7 @@ fun LoginWebViewScreen(
                     )
                     .clickable {
                         runCatching { CookieManager.getInstance().flush() }
-                        val ready = CookieExporter.hasSessionCookie(platform)
+                        val ready = runCatching { CookieExporter.hasSessionCookie(platform) }.getOrDefault(false)
                         sessionDetected = ready
                         if (ready || platform == Platform.WEB) {
                             onDone()
@@ -196,36 +244,162 @@ fun LoginWebViewScreen(
             }
         }
 
-        AndroidView(
+        if (loadProgress in 1..99) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(2.dp)
+                    .background(Color.White.copy(alpha = 0.08f)),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(loadProgress / 100f)
+                        .height(2.dp)
+                        .background(DanywhereColors.AuroraCyan),
+                )
+            }
+        }
+
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f),
-            factory = { ctx ->
-                WebView(ctx).apply {
-                    val cm = CookieManager.getInstance()
-                    cm.setAcceptCookie(true)
-                    cm.setAcceptThirdPartyCookies(this, true)
-                    settings.javaScriptEnabled = true
-                    settings.domStorageEnabled = true
-                    settings.databaseEnabled = true
-                    webChromeClient = WebChromeClient()
-                    webViewClient = object : WebViewClient() {
-                        override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
-                            super.doUpdateVisitedHistory(view, url, isReload)
-                            runCatching { cm.flush() }
-                            sessionDetected = CookieExporter.hasSessionCookie(platform)
-                        }
+        ) {
+            key(platform, webViewGeneration) {
+                AndroidView(
+                    modifier = Modifier.fillMaxSize(),
+                    factory = { ctx ->
+                        WebView(ctx).apply {
+                            layoutParams = ViewGroup.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                            )
+                            setBackgroundColor(AndroidColor.WHITE)
 
-                        override fun onPageFinished(view: WebView?, url: String?) {
-                            super.onPageFinished(view, url)
-                            runCatching { cm.flush() }
-                            sessionDetected = CookieExporter.hasSessionCookie(platform)
+                            val cm = CookieManager.getInstance()
+                            cm.setAcceptCookie(true)
+                            cm.setAcceptThirdPartyCookies(this, true)
+
+                            settings.javaScriptEnabled = true
+                            settings.domStorageEnabled = true
+                            settings.useWideViewPort = true
+                            settings.loadWithOverviewMode = true
+                            settings.javaScriptCanOpenWindowsAutomatically = false
+                            settings.setSupportMultipleWindows(false)
+                            settings.cacheMode = WebSettings.LOAD_DEFAULT
+
+                            webChromeClient = object : WebChromeClient() {
+                                override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                                    super.onProgressChanged(view, newProgress)
+                                    loadProgress = newProgress.coerceIn(0, 100)
+                                }
+                            }
+                            webViewClient = object : WebViewClient() {
+                                override fun shouldOverrideUrlLoading(
+                                    view: WebView?,
+                                    request: WebResourceRequest?,
+                                ): Boolean {
+                                    val target = request?.url?.toString()
+                                    return when (val action = WebViewNavigationHelper.classifyNavigation(target)) {
+                                        NavigationAction.Allow -> false
+                                        is NavigationAction.LoadFallback -> {
+                                            view?.loadUrl(action.url)
+                                            true
+                                        }
+                                        NavigationAction.Block -> true
+                                    }
+                                }
+
+                                override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                                    super.onPageStarted(view, url, favicon)
+                                    loadError = null
+                                }
+
+                                override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
+                                    super.doUpdateVisitedHistory(view, url, isReload)
+                                    refreshSessionFlag()
+                                }
+
+                                override fun onPageFinished(view: WebView?, url: String?) {
+                                    super.onPageFinished(view, url)
+                                    loadProgress = 100
+                                    runCatching { cm.flush() }
+                                    refreshSessionFlag()
+                                }
+
+                                override fun onReceivedError(
+                                    view: WebView?,
+                                    request: WebResourceRequest?,
+                                    error: WebResourceError?,
+                                ) {
+                                    super.onReceivedError(view, request, error)
+                                    if (request?.isForMainFrame == true) {
+                                        val desc = error?.description?.toString().orEmpty()
+                                        loadError = if (desc.isNotBlank()) {
+                                            "Halaman login gagal dimuat ($desc)."
+                                        } else {
+                                            "Halaman login gagal dimuat. Cek koneksi lalu coba lagi."
+                                        }
+                                    }
+                                }
+
+                                override fun onRenderProcessGone(
+                                    view: WebView?,
+                                    detail: RenderProcessGoneDetail?,
+                                ): Boolean {
+                                    webViewRef.compareAndSet(view, null)
+                                    loadError = "Renderer halaman berhenti. Ketuk Muat ulang untuk membuka lagi."
+                                    return true
+                                }
+                            }
+                            webViewRef.set(this)
+                            loadUrl(startUrl)
                         }
-                    }
-                    webViewRef = this
-                    loadUrl(startUrl)
+                    },
+                    onRelease = { wv ->
+                        runCatching { CookieManager.getInstance().flush() }
+                        webViewRef.compareAndSet(wv, null)
+                        runCatching {
+                            wv.stopLoading()
+                            (wv.parent as? ViewGroup)?.removeView(wv)
+                            wv.destroy()
+                        }
+                    },
+                )
+            }
+
+            if (loadError != null) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(DanywhereColors.Background)
+                        .padding(24.dp),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        text = loadError.orEmpty(),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = DanywhereColors.OnSurface,
+                        textAlign = TextAlign.Center,
+                    )
+                    Text(
+                        text = "Muat ulang",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = DanywhereColors.AuroraCyan,
+                        modifier = Modifier
+                            .padding(top = 16.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(DanywhereColors.AuroraCyan.copy(alpha = 0.14f))
+                            .border(1.dp, DanywhereColors.AuroraCyan.copy(alpha = 0.40f), RoundedCornerShape(12.dp))
+                            .clickable {
+                                loadError = null
+                                webViewGeneration += 1
+                            }
+                            .padding(horizontal = 18.dp, vertical = 10.dp),
+                    )
                 }
-            },
-        )
+            }
+        }
     }
 }
