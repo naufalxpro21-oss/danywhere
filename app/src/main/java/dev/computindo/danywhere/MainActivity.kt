@@ -9,6 +9,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -73,6 +74,8 @@ import dev.computindo.danywhere.download.platform.CarouselMediaItem
 import dev.computindo.danywhere.download.platform.CarouselResult
 import dev.computindo.danywhere.download.platform.InstagramApiClient
 import dev.computindo.danywhere.download.platform.InstagramWebViewExtractor
+import dev.computindo.danywhere.sniffer.AdBlockConfig
+import dev.computindo.danywhere.sniffer.AdBlockMode
 import dev.computindo.danywhere.sniffer.CurlParser
 import dev.computindo.danywhere.sniffer.DetectedStream
 import dev.computindo.danywhere.transcribe.TranscriptionService
@@ -97,6 +100,7 @@ import dev.computindo.danywhere.ui.login.LoginRequiredSheet
 import dev.computindo.danywhere.ui.login.LoginWebViewScreen
 import dev.computindo.danywhere.ui.onboarding.BackgroundPermissionHelper
 import dev.computindo.danywhere.ui.onboarding.BackgroundSetupScreen
+import dev.computindo.danywhere.ui.settings.AdBlockerSettingsScreen
 import dev.computindo.danywhere.ui.settings.ConnectedAccountState
 import dev.computindo.danywhere.ui.settings.SettingsScreen
 import dev.computindo.danywhere.ui.share.ShareSheet
@@ -104,6 +108,7 @@ import dev.computindo.danywhere.ui.theme.DanywhereTheme
 import dev.computindo.danywhere.ui.transcribe.TranscribeProgressScreen
 import dev.computindo.danywhere.ui.transcribe.TranscriptResultScreen
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -212,6 +217,12 @@ private fun DanywhereRoot(
     var selectedRoute by remember { mutableStateOf("home") }
     var browserEverOpened by remember { mutableStateOf(false) }
     var showBackgroundSetup by remember { mutableStateOf(false) }
+    var showAdBlockSettings by remember { mutableStateOf(false) }
+    var adBlockCounterTick by remember { mutableIntStateOf(0) }
+
+    BackHandler(enabled = selectedRoute != "home") {
+        selectedRoute = "home"
+    }
 
     val hazeState = remember { HazeState() }
     val snackbarHostState = remember { SnackbarHostState() }
@@ -280,16 +291,52 @@ private fun DanywhereRoot(
         browserCacheBytes = BrowserCacheHelper.estimateCacheBytes(context)
     }
 
+    val adBlockConfig = remember(
+        settings.adBlockEnabled,
+        settings.adBlockDefaultMode,
+        settings.adBlockCosmeticFiltering,
+        settings.adBlockBlockPopups,
+        settings.adBlockConfigJson,
+        settings.adBlockCustomBlocked,
+        settings.adBlockCustomAllowed,
+    ) {
+        val base = if (settings.adBlockConfigJson.isNotBlank()) {
+            runCatching { AdBlockConfig.parseUbolSettingsJson(settings.adBlockConfigJson) }
+                .getOrDefault(AdBlockConfig())
+        } else {
+            AdBlockConfig()
+        }
+        val parseDomains: (String) -> Set<String> = { raw ->
+            raw.lineSequence()
+                .mapNotNull { AdBlockConfig.normalizeHost(it) }
+                .toSet()
+        }
+        base.copy(
+            enabled = settings.adBlockEnabled,
+            defaultMode = AdBlockMode.fromKey(settings.adBlockDefaultMode),
+            cosmeticFiltering = settings.adBlockCosmeticFiltering,
+            blockPopups = settings.adBlockBlockPopups,
+            customBlockedDomains = parseDomains(settings.adBlockCustomBlocked),
+            customAllowedDomains = parseDomains(settings.adBlockCustomAllowed),
+        )
+    }
+
+    LaunchedEffect(adBlockConfig) {
+        app.adBlockerEngine.updateConfig(adBlockConfig)
+    }
+
     fun performBrowserCacheClear(fromBurn: Boolean) {
         scope.launch {
             isClearingCache = true
             cacheClearMessage = null
+            if (!fromBurn) {
+                // Close/reset the live WebView FIRST so file handles are released before deleting dirs (1-click full clear).
+                browserBurnTrigger += 1
+                delay(180L)
+            }
             val freed = BrowserCacheHelper.clearBrowserCache(context, includeCookies = false)
             app.streamDetector.clear()
             detectedStreams = emptyList()
-            if (!fromBurn) {
-                browserBurnTrigger += 1
-            }
             browserCacheBytes = BrowserCacheHelper.estimateCacheBytes(context)
             val sizeText = FormatSelector.formatBytesHuman(freed) ?: "0 KB"
             cacheClearMessage = if (fromBurn) {
@@ -429,17 +476,31 @@ private fun DanywhereRoot(
             val igUserAgent = if (parsed.platform == Platform.INSTAGRAM) CookieExporter.defaultUserAgent(context) else null
             try {
                 if (parsed.platform == Platform.THREADS) {
-                    val videoMeta = runCatching {
+                    val videoAttempt = runCatching {
                         app.threadsExtractor.extract(parsed.url, cookieHeader = cookieHeader)
-                    }.getOrNull()
+                    }
+                    val videoMeta = videoAttempt.getOrNull()
                     if (videoMeta != null) {
                         pendingMetadata = videoMeta
                     } else {
-                        pendingCarousel = app.carouselExtractor.extractPhotos(
-                            url = parsed.url,
-                            platform = Platform.THREADS,
-                            cookieHeader = cookieHeader,
-                        )
+                        val videoErr = videoAttempt.exceptionOrNull()?.message
+                        val carouselAttempt = runCatching {
+                            app.carouselExtractor.extractPhotos(
+                                url = parsed.url,
+                                platform = Platform.THREADS,
+                                cookieHeader = cookieHeader,
+                            )
+                        }
+                        val carousel = carouselAttempt.getOrNull()
+                        if (carousel != null) {
+                            pendingCarousel = carousel
+                        } else {
+                            throw IllegalStateException(
+                                videoErr?.takeIf { it.isNotBlank() }
+                                    ?: carouselAttempt.exceptionOrNull()?.message
+                                    ?: "Media Threads tidak ditemukan atau akses ditolak.",
+                            )
+                        }
                     }
                     return@launch
                 }
@@ -865,6 +926,49 @@ private fun DanywhereRoot(
                         )
                     }
 
+                    showAdBlockSettings -> {
+                        AdBlockerSettingsScreen(
+                            config = adBlockConfig,
+                            blockedCount = app.adBlockerEngine.blockedCount().also { _ -> adBlockCounterTick },
+                            onToggleEnabled = { enabled ->
+                                scope.launch { app.settingsRepository.setAdBlockEnabled(enabled) }
+                            },
+                            onSelectDefaultMode = { mode ->
+                                scope.launch { app.settingsRepository.setAdBlockDefaultMode(mode.key) }
+                            },
+                            onToggleCosmetic = { enabled ->
+                                scope.launch { app.settingsRepository.setAdBlockCosmeticFiltering(enabled) }
+                            },
+                            onToggleBlockPopups = { enabled ->
+                                scope.launch { app.settingsRepository.setAdBlockBlockPopups(enabled) }
+                            },
+                            onSaveCustomBlocked = { raw ->
+                                scope.launch { app.settingsRepository.setAdBlockCustomBlocked(raw) }
+                            },
+                            onSaveCustomAllowed = { raw ->
+                                scope.launch { app.settingsRepository.setAdBlockCustomAllowed(raw) }
+                            },
+                            onImportUbolJson = { rawJson ->
+                                runCatching {
+                                    val parsedCfg = AdBlockConfig.parseUbolSettingsJson(rawJson, adBlockConfig)
+                                    scope.launch {
+                                        app.settingsRepository.setAdBlockConfigJson(rawJson)
+                                        app.settingsRepository.setAdBlockDefaultMode(parsedCfg.defaultMode.key)
+                                    }
+                                    Unit
+                                }
+                            },
+                            onResetCounter = {
+                                app.adBlockerEngine.resetBlockedCount()
+                                adBlockCounterTick += 1
+                            },
+                            onResetDefaults = {
+                                scope.launch { app.settingsRepository.resetAdBlockDefaults() }
+                            },
+                            onBack = { showAdBlockSettings = false },
+                        )
+                    }
+
                     showBackgroundSetup -> {
                         BackgroundSetupScreen(
                             notificationGranted = notificationGranted,
@@ -933,6 +1037,13 @@ private fun DanywhereRoot(
                                 pendingOpenUrl = pendingBrowserUrl,
                                 onConsumeOpenUrl = { pendingBrowserUrl = null },
                                 burnTrigger = browserBurnTrigger,
+                                adBlocker = app.adBlockerEngine,
+                                onOpenAdBlockSettings = { showAdBlockSettings = true },
+                                onDownloadCurrentPage = { pageUrl ->
+                                    selectedRoute = "home"
+                                    homeLinkText = pageUrl
+                                    fetchLinkMetadata(pageUrl)
+                                },
                                 onStreamsChanged = { detectedStreams = app.streamDetector.listStreams() },
                                 onOpenStreamsSheet = { showStreamsSheet = true },
                                 onOpenManualInput = { showManualInputSheet = true },
@@ -1087,6 +1198,8 @@ private fun DanywhereRoot(
                                     }
                                 },
                                 onOpenBackgroundSetup = { showBackgroundSetup = true },
+                                adBlockStatusLabel = if (adBlockConfig.enabled) adBlockConfig.defaultMode.label else "Nonaktif",
+                                onOpenAdBlockSettings = { showAdBlockSettings = true },
                                 appUpdateMessage = appUpdateMessage,
                                 appUpdateProgressPercent = appUpdateProgressPercent,
                                 isCheckingAppUpdate = isCheckingAppUpdate,

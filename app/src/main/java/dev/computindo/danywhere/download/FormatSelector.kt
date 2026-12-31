@@ -22,6 +22,16 @@ data class DownloadFormatOption(
 object FormatSelector {
     private val VIDEO_TIERS = listOf(1080, 720, 480)
 
+    fun estimateSizeBytes(
+        directBytes: Long?,
+        tbrKbps: Double?,
+        durationSec: Long?,
+    ): Long? {
+        directBytes?.takeIf { it > 0L }?.let { return it }
+        if (tbrKbps == null || tbrKbps <= 0.0 || durationSec == null || durationSec <= 0L) return null
+        return (tbrKbps * 125.0 * durationSec).toLong().takeIf { it > 0L }
+    }
+
     /**
      * Build download quality options strictly from formats that actually exist.
      * Estimated file size is omitted (null) when the source does not report it.

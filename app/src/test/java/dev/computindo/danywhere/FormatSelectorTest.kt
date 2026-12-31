@@ -40,4 +40,12 @@ class FormatSelectorTest {
         assertEquals("1.0 MB", FormatSelector.formatBytesHuman(1024L * 1024L))
         assertEquals("512 KB", FormatSelector.formatBytesHuman(512L * 1024L))
     }
+
+    @Test
+    fun estimatesSizeFromTbrAndDurationWhenDirectSizeMissing() {
+        assertEquals(84_000_000L, FormatSelector.estimateSizeBytes(84_000_000L, 1000.0, 10L))
+        assertEquals(1_250_000L, FormatSelector.estimateSizeBytes(null, 1000.0, 10L))
+        assertNull(FormatSelector.estimateSizeBytes(null, null, 10L))
+        assertNull(FormatSelector.estimateSizeBytes(null, 1000.0, null))
+    }
 }

@@ -75,6 +75,7 @@ fun MediaPreviewPlayer(
 ) {
     val context = LocalContext.current
     var isPlayingInline by remember(playableUrl) { mutableStateOf(false) }
+    var isBuffering by remember(playableUrl) { mutableStateOf(false) }
     var playbackError by remember(playableUrl) { mutableStateOf<String?>(null) }
 
     val imageRequest = remember(thumbnailUrl, headers) {
@@ -120,7 +121,12 @@ fun MediaPreviewPlayer(
                             setMediaItem(itemBuilder.build())
                             playWhenReady = true
                             addListener(object : Player.Listener {
+                                override fun onPlaybackStateChanged(playbackState: Int) {
+                                    isBuffering = playbackState == Player.STATE_BUFFERING || playbackState == Player.STATE_IDLE
+                                }
+
                                 override fun onPlayerError(error: PlaybackException) {
+                                    isBuffering = false
                                     playbackError = error.errorCodeName.ifBlank { "Gagal memutar preview" }
                                 }
                             })
@@ -156,6 +162,25 @@ fun MediaPreviewPlayer(
                             if (pv.player !== player) pv.player = player
                         },
                     )
+                    if ((isBuffering || !playbackError.isNullOrBlank()) && imageRequest != null) {
+                        AsyncImage(
+                            model = imageRequest,
+                            contentDescription = title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color.Black.copy(alpha = 0.25f)),
+                        )
+                    }
+                    if (isBuffering && playbackError.isNullOrBlank()) {
+                        androidx.compose.material3.CircularProgressIndicator(
+                            color = DanywhereColors.AuroraCyan,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .size(28.dp),
+                        )
+                    }
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopEnd)

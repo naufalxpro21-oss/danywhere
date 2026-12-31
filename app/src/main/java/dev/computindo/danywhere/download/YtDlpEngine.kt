@@ -94,14 +94,21 @@ class YtDlpEngine(private val context: Context) {
                 }
                 throw IllegalStateException(readable, t)
             }
+            val durationSec = info.duration.takeIf { it > 0 }?.toLong()
             val rawFormats = info.formats.orEmpty().map { f ->
+                val directSize = f.fileSize.takeIf { it > 0L } ?: f.fileSizeApproximate.takeIf { it > 0L }
+                val estimatedFromTbr = if (directSize == null && durationSec != null && f.tbr > 0) {
+                    (f.tbr * 125.0 * durationSec).toLong().takeIf { it > 0L }
+                } else {
+                    null
+                }
                 RawMediaFormat(
                     formatId = f.formatId.orEmpty(),
                     ext = f.ext,
                     height = f.height.takeIf { it > 0 },
                     vcodec = f.vcodec,
                     acodec = f.acodec,
-                    fileSizeBytes = f.fileSize.takeIf { it > 0L } ?: f.fileSizeApproximate.takeIf { it > 0L },
+                    fileSizeBytes = directSize ?: estimatedFromTbr,
                 )
             }
             val options = FormatSelector.buildOptions(rawFormats)
@@ -174,7 +181,7 @@ class YtDlpEngine(private val context: Context) {
 
             try {
                 YoutubeDL.getInstance().execute(request, processId) { progress, etaInSeconds, _ ->
-                    onProgress(progress.toInt().coerceIn(0, 100), etaInSeconds)
+                    onProgress(if (progress < 0f) -1 else progress.toInt().coerceIn(0, 100), etaInSeconds)
                 }
             } catch (t: Throwable) {
                 val readable = extractReadableError(t.message)

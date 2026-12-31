@@ -54,6 +54,15 @@ import dev.computindo.danywhere.ui.components.GlassCard
 import dev.computindo.danywhere.ui.theme.DanywhereColors
 import dev.computindo.danywhere.ui.theme.MonoSmallStyle
 
+private fun shouldShowYtDlpUpdateButton(errorText: String?): Boolean {
+    if (errorText.isNullOrBlank()) return false
+    val low = errorText.lowercase()
+    if (low.contains("http 404") || low.contains("threads") || low.contains("butuh login") || low.contains("link tidak valid")) {
+        return false
+    }
+    return true
+}
+
 private val SupportedPlatformLogos = listOf(
     "TikTok" to R.drawable.ic_platform_tiktok,
     "YouTube" to R.drawable.ic_platform_youtube,
@@ -383,20 +392,22 @@ fun HomeScreen(
                                     .clickable(onClick = onDismissError),
                             )
                         }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.End,
-                        ) {
-                            Text(
-                                text = "Update yt-dlp di Setelan",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = DanywhereColors.AuroraCyan,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(Color.White.copy(alpha = 0.08f))
-                                    .clickable(onClick = onOpenSettings)
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                            )
+                        if (shouldShowYtDlpUpdateButton(fetchErrorText)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End,
+                            ) {
+                                Text(
+                                    text = "Update yt-dlp di Setelan",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = DanywhereColors.AuroraCyan,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(Color.White.copy(alpha = 0.08f))
+                                        .clickable(onClick = onOpenSettings)
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                )
+                            }
                         }
                     }
                 }

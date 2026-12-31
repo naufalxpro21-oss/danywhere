@@ -147,8 +147,14 @@ fun LoginWebViewScreen(
             onDismissRequest = { showIncompleteDialog = false },
             title = { Text("Sesi login belum terdeteksi") },
             text = {
+                val capturedNames = runCatching { CookieExporter.listCookieNamesForPlatform(platform) }.getOrDefault(emptyList())
+                val diagLine = if (capturedNames.isEmpty()) {
+                    "Belum ada cookie yang terbaca untuk ${platform.displayName}."
+                } else {
+                    "Cookie terbaca (${capturedNames.size}): ${capturedNames.take(10).joinToString(", ")}"
+                }
                 Text(
-                    "Cookie login ${platform.displayName} belum lengkap. Selesaikan login (dan verifikasi 2FA kalau ada) dulu sebelum keluar.",
+                    "Cookie login ${platform.displayName} belum lengkap. Selesaikan login (dan verifikasi 2FA kalau ada) dulu sebelum keluar.\n\n$diagLine",
                 )
             },
             confirmButton = {
@@ -338,6 +344,8 @@ fun LoginWebViewScreen(
 
                             settings.javaScriptEnabled = true
                             settings.domStorageEnabled = true
+                            settings.setSupportMultipleWindows(true)
+                            settings.javaScriptCanOpenWindowsAutomatically = true
                             settings.setSupportZoom(true)
                             settings.builtInZoomControls = true
                             settings.displayZoomControls = false
@@ -348,6 +356,47 @@ fun LoginWebViewScreen(
                                 override fun onProgressChanged(view: WebView?, newProgress: Int) {
                                     super.onProgressChanged(view, newProgress)
                                     loadProgress = newProgress.coerceIn(0, 100)
+                                }
+
+                                override fun onCreateWindow(
+                                    view: WebView?,
+                                    isDialog: Boolean,
+                                    isUserGesture: Boolean,
+                                    resultMsg: android.os.Message?,
+                                ): Boolean {
+                                    val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+                                    val popupWebView = WebView(ctx).apply {
+                                        settings.javaScriptEnabled = true
+                                        settings.domStorageEnabled = true
+                                        settings.userAgentString = sanitizeLoginUserAgent(settings.userAgentString)
+                                        val popupCm = CookieManager.getInstance()
+                                        popupCm.setAcceptCookie(true)
+                                        popupCm.setAcceptThirdPartyCookies(this, true)
+                                        webViewClient = object : WebViewClient() {
+                                            override fun shouldOverrideUrlLoading(
+                                                popup: WebView?,
+                                                request: WebResourceRequest?,
+                                            ): Boolean {
+                                                val target = request?.url?.toString()
+                                                if (!target.isNullOrBlank()) {
+                                                    val action = WebViewNavigationHelper.classifyNavigation(target)
+                                                    val loadTarget = when (action) {
+                                                        NavigationAction.Allow -> target
+                                                        is NavigationAction.LoadFallback -> action.url
+                                                        NavigationAction.Block -> null
+                                                    }
+                                                    if (loadTarget != null) {
+                                                        view?.loadUrl(loadTarget)
+                                                    }
+                                                }
+                                                runCatching { popup?.destroy() }
+                                                return true
+                                            }
+                                        }
+                                    }
+                                    transport.webView = popupWebView
+                                    resultMsg.sendToTarget()
+                                    return true
                                 }
                             }
                             webViewClient = object : WebViewClient() {

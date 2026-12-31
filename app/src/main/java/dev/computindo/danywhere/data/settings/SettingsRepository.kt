@@ -23,6 +23,13 @@ data class AppSettings(
     val recentsLockedConfirmed: Boolean = false,
     val onboardingCompleted: Boolean = false,
     val browserIncognito: Boolean = false,
+    val adBlockEnabled: Boolean = true,
+    val adBlockDefaultMode: String = "optimal",
+    val adBlockCosmeticFiltering: Boolean = true,
+    val adBlockBlockPopups: Boolean = true,
+    val adBlockConfigJson: String = "",
+    val adBlockCustomBlocked: String = "",
+    val adBlockCustomAllowed: String = "",
 )
 
 class SettingsRepository(private val dataStore: DataStore<Preferences>) {
@@ -37,6 +44,13 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
             recentsLockedConfirmed = prefs[KEY_RECENTS_LOCKED_CONFIRMED] ?: false,
             onboardingCompleted = prefs[KEY_ONBOARDING_COMPLETED] ?: false,
             browserIncognito = prefs[KEY_BROWSER_INCOGNITO] ?: false,
+            adBlockEnabled = prefs[KEY_ADBLOCK_ENABLED] ?: true,
+            adBlockDefaultMode = prefs[KEY_ADBLOCK_DEFAULT_MODE] ?: "optimal",
+            adBlockCosmeticFiltering = prefs[KEY_ADBLOCK_COSMETIC] ?: true,
+            adBlockBlockPopups = prefs[KEY_ADBLOCK_POPUPS] ?: true,
+            adBlockConfigJson = prefs[KEY_ADBLOCK_CONFIG_JSON].orEmpty(),
+            adBlockCustomBlocked = prefs[KEY_ADBLOCK_CUSTOM_BLOCKED].orEmpty(),
+            adBlockCustomAllowed = prefs[KEY_ADBLOCK_CUSTOM_ALLOWED].orEmpty(),
         )
     }
 
@@ -91,6 +105,46 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
         dataStore.edit { it[KEY_BROWSER_INCOGNITO] = enabled }
     }
 
+    suspend fun setAdBlockEnabled(enabled: Boolean) {
+        dataStore.edit { it[KEY_ADBLOCK_ENABLED] = enabled }
+    }
+
+    suspend fun setAdBlockDefaultMode(modeKey: String) {
+        dataStore.edit { it[KEY_ADBLOCK_DEFAULT_MODE] = modeKey.trim().lowercase() }
+    }
+
+    suspend fun setAdBlockCosmeticFiltering(enabled: Boolean) {
+        dataStore.edit { it[KEY_ADBLOCK_COSMETIC] = enabled }
+    }
+
+    suspend fun setAdBlockBlockPopups(enabled: Boolean) {
+        dataStore.edit { it[KEY_ADBLOCK_POPUPS] = enabled }
+    }
+
+    suspend fun setAdBlockConfigJson(json: String) {
+        dataStore.edit { it[KEY_ADBLOCK_CONFIG_JSON] = json.trim() }
+    }
+
+    suspend fun setAdBlockCustomBlocked(raw: String) {
+        dataStore.edit { it[KEY_ADBLOCK_CUSTOM_BLOCKED] = raw.trim() }
+    }
+
+    suspend fun setAdBlockCustomAllowed(raw: String) {
+        dataStore.edit { it[KEY_ADBLOCK_CUSTOM_ALLOWED] = raw.trim() }
+    }
+
+    suspend fun resetAdBlockDefaults() {
+        dataStore.edit {
+            it[KEY_ADBLOCK_ENABLED] = true
+            it[KEY_ADBLOCK_DEFAULT_MODE] = "optimal"
+            it[KEY_ADBLOCK_COSMETIC] = true
+            it[KEY_ADBLOCK_POPUPS] = true
+            it.remove(KEY_ADBLOCK_CONFIG_JSON)
+            it.remove(KEY_ADBLOCK_CUSTOM_BLOCKED)
+            it.remove(KEY_ADBLOCK_CUSTOM_ALLOWED)
+        }
+    }
+
     companion object {
         const val DEFAULT_DOWNLOAD_FOLDER = "Download/Danywhere"
         private val KEY_SERVER_URL = stringPreferencesKey("server_url")
@@ -102,6 +156,13 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
         private val KEY_RECENTS_LOCKED_CONFIRMED = booleanPreferencesKey("recents_locked_confirmed")
         private val KEY_ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
         private val KEY_BROWSER_INCOGNITO = booleanPreferencesKey("browser_incognito")
+        private val KEY_ADBLOCK_ENABLED = booleanPreferencesKey("adblock_enabled")
+        private val KEY_ADBLOCK_DEFAULT_MODE = stringPreferencesKey("adblock_default_mode")
+        private val KEY_ADBLOCK_COSMETIC = booleanPreferencesKey("adblock_cosmetic")
+        private val KEY_ADBLOCK_POPUPS = booleanPreferencesKey("adblock_popups")
+        private val KEY_ADBLOCK_CONFIG_JSON = stringPreferencesKey("adblock_config_json")
+        private val KEY_ADBLOCK_CUSTOM_BLOCKED = stringPreferencesKey("adblock_custom_blocked")
+        private val KEY_ADBLOCK_CUSTOM_ALLOWED = stringPreferencesKey("adblock_custom_allowed")
 
         fun create(context: Context): SettingsRepository = SettingsRepository(context.dataStore)
     }

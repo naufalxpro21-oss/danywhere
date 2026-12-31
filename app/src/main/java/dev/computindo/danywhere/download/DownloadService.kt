@@ -244,6 +244,7 @@ class DownloadService : Service() {
                 val platform = LinkParser.detectPlatform(existing.sourceUrl)
                 val userAgent = if (platform == Platform.INSTAGRAM) CookieExporter.defaultUserAgent(this@DownloadService) else null
 
+                var lastProgress = 2
                 tempFile = CookieExporter.withTempCookieFile(this@DownloadService, platform) { cookieFile ->
                     app.ytDlpEngine.downloadToTempFile(
                         processId = jobId,
@@ -253,12 +254,16 @@ class DownloadService : Service() {
                         cookieFile = cookieFile,
                         userAgent = userAgent,
                         onProgress = { pct, _ ->
-                            notify(buildProgressNotification(jobId, title, pct))
+                            if (pct < 0) return@downloadToTempFile
+                            val monotonicPct = pct.coerceIn(0, 100).coerceAtLeast(lastProgress)
+                            if (monotonicPct == lastProgress && lastProgress > 2) return@downloadToTempFile
+                            lastProgress = monotonicPct
+                            notify(buildProgressNotification(jobId, title, monotonicPct))
                             serviceScope.launch {
                                 app.repository.updateDownloadProgress(
                                     id = jobId,
                                     status = JobStatus.RUNNING,
-                                    progressPercent = pct,
+                                    progressPercent = monotonicPct,
                                     downloadedBytes = 0L,
                                     errorMessage = null,
                                 )

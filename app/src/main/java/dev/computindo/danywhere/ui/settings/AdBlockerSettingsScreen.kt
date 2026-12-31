@@ -1,0 +1,559 @@
+package dev.computindo.danywhere.ui.settings
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.unit.dp
+import dev.computindo.danywhere.sniffer.AdBlockConfig
+import dev.computindo.danywhere.sniffer.AdBlockMode
+import dev.computindo.danywhere.ui.components.FlatPanel
+import dev.computindo.danywhere.ui.theme.DanywhereColors
+import dev.computindo.danywhere.ui.theme.MonoSmallStyle
+
+@Composable
+fun AdBlockerSettingsScreen(
+    config: AdBlockConfig,
+    blockedCount: Int,
+    onToggleEnabled: (Boolean) -> Unit,
+    onSelectDefaultMode: (AdBlockMode) -> Unit,
+    onToggleCosmetic: (Boolean) -> Unit,
+    onToggleBlockPopups: (Boolean) -> Unit,
+    onSaveCustomBlocked: (String) -> Unit,
+    onSaveCustomAllowed: (String) -> Unit,
+    onImportUbolJson: (String) -> Result<Unit>,
+    onResetCounter: () -> Unit,
+    onResetDefaults: () -> Unit,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    BackHandler(onBack = onBack)
+
+    var blockedInput by remember(config.customBlockedDomains) {
+        mutableStateOf(config.customBlockedDomains.sorted().joinToString("\n"))
+    }
+    var allowedInput by remember(config.customAllowedDomains) {
+        mutableStateOf(config.customAllowedDomains.sorted().joinToString("\n"))
+    }
+    var jsonInput by remember(config.filteringModesJson) {
+        mutableStateOf(config.toUbolSettingsJson())
+    }
+    var feedbackMessage by remember { mutableStateOf<String?>(null) }
+    var feedbackError by remember { mutableStateOf(false) }
+
+    LazyColumn(
+        modifier = modifier
+            .fillMaxSize()
+            .background(DanywhereColors.Background)
+            .navigationBarsPadding(),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 36.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color.White.copy(alpha = 0.08f))
+                        .clickable(onClick = onBack),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ArrowBack,
+                        contentDescription = "Kembali",
+                        tint = DanywhereColors.OnSurface,
+                    )
+                }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "Blokir Iklan (AdBlock)",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = DanywhereColors.OnBackground,
+                    )
+                    Text(
+                        text = "Engine native Browser (format aturan kompatibel uBOL).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = DanywhereColors.OnSurfaceMuted,
+                    )
+                }
+            }
+        }
+
+        // Master status & counter
+        item {
+            FlatPanel(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Shield,
+                                contentDescription = null,
+                                tint = if (config.enabled) DanywhereColors.AuroraEmerald else DanywhereColors.OnSurfaceMuted,
+                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = "Aktifkan AdBlock di Browser",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = DanywhereColors.OnSurface,
+                                )
+                                Text(
+                                    text = "$blockedCount iklan / tracker diblokir sesi ini",
+                                    style = MonoSmallStyle,
+                                    color = DanywhereColors.AuroraCyan,
+                                )
+                            }
+                        }
+                        Switch(
+                            checked = config.enabled,
+                            onCheckedChange = onToggleEnabled,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = DanywhereColors.OnAuroraCyan,
+                                checkedTrackColor = DanywhereColors.AuroraCyan,
+                                uncheckedThumbColor = DanywhereColors.OnSurfaceMuted,
+                                uncheckedTrackColor = DanywhereColors.SurfaceContainer,
+                            ),
+                        )
+                    }
+                    HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        ActionChip(
+                            label = "Reset counter",
+                            onClick = {
+                                onResetCounter()
+                                feedbackError = false
+                                feedbackMessage = "Counter blokir direset ke 0."
+                            },
+                        )
+                        ActionChip(
+                            label = "Reset default uBOL",
+                            icon = Icons.Rounded.RestartAlt,
+                            onClick = {
+                                onResetDefaults()
+                                feedbackError = false
+                                feedbackMessage = "Kembali ke default (mode Optimal)."
+                            },
+                        )
+                    }
+                }
+            }
+        }
+
+        // Default filtering mode selector
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Mode penyaringan default",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = DanywhereColors.OnSurface.copy(alpha = 0.85f),
+                )
+                FlatPanel(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            AdBlockMode.entries.forEach { mode ->
+                                val selected = config.defaultMode == mode
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .defaultMinSize(minHeight = 40.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(
+                                            if (selected) DanywhereColors.AuroraCyan.copy(alpha = 0.22f)
+                                            else Color.White.copy(alpha = 0.05f),
+                                        )
+                                        .border(
+                                            1.dp,
+                                            if (selected) DanywhereColors.AuroraCyan.copy(alpha = 0.65f)
+                                            else Color.White.copy(alpha = 0.10f),
+                                            RoundedCornerShape(12.dp),
+                                        )
+                                        .clickable { onSelectDefaultMode(mode) }
+                                        .padding(horizontal = 6.dp, vertical = 8.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = mode.label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (selected) DanywhereColors.AuroraCyan else DanywhereColors.OnSurfaceMuted,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                        Text(
+                            text = when (config.defaultMode) {
+                                AdBlockMode.NONE -> "Tidak ada request iklan yang diblokir."
+                                AdBlockMode.BASIC -> "Blokir domain iklan & tracker populer saja."
+                                AdBlockMode.OPTIMAL -> "Disarankan: blokir jaringan, pola iklan pihak ketiga, popup & CSS kosmetik."
+                                AdBlockMode.COMPLETE -> "Agresif: tambah blokir tracker/telemetry/pixel pihak ketiga."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = DanywhereColors.OnSurfaceMuted,
+                        )
+                    }
+                }
+            }
+        }
+
+        // Advanced protection toggles
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Proteksi lanjutan",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = DanywhereColors.OnSurface.copy(alpha = 0.85f),
+                )
+                FlatPanel(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        ToggleRow(
+                            title = "Filter kosmetik (sembunyikan elemen)",
+                            subtitle = "Injeksi CSS ringan untuk menyembunyikan banner/overlay kosong.",
+                            checked = config.cosmeticFiltering,
+                            onCheckedChange = onToggleCosmetic,
+                        )
+                        HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+                        ToggleRow(
+                            title = "Blokir redirect popup iklan",
+                            subtitle = "Cegah navigasi otomatis ke domain popup/ad-redirect.",
+                            checked = config.blockPopups,
+                            onCheckedChange = onToggleBlockPopups,
+                        )
+                    }
+                }
+            }
+        }
+
+        // Custom allowlist / whitelist
+        item {
+            DomainEditorPanel(
+                title = "Whitelist domain (satu per baris)",
+                subtitle = "Situs ini selalu bebas dari blokir iklan (termasuk none di uBOL).",
+                value = allowedInput,
+                placeholder = "www.linkvegastheme.com",
+                buttonLabel = "Simpan whitelist",
+                onValueChange = { allowedInput = it },
+                onSave = {
+                    onSaveCustomAllowed(allowedInput)
+                    feedbackError = false
+                    feedbackMessage = "Whitelist domain disimpan."
+                },
+            )
+        }
+
+        // Custom blocklist
+        item {
+            DomainEditorPanel(
+                title = "Blocklist domain tambahan (satu per baris)",
+                subtitle = "Paksa blokir semua request dari domain ini.",
+                value = blockedInput,
+                placeholder = "ads.contoh.com",
+                buttonLabel = "Simpan blocklist",
+                onValueChange = { blockedInput = it },
+                onSave = {
+                    onSaveCustomBlocked(blockedInput)
+                    feedbackError = false
+                    feedbackMessage = "Blocklist domain disimpan."
+                },
+            )
+        }
+
+        // Import/export uBOL JSON
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Konfigurasi JSON (my-ubol-settings.json)",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = DanywhereColors.OnSurface.copy(alpha = 0.85f),
+                )
+                FlatPanel(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            text = "Tempel isi file my-ubol-settings.json untuk menerapkan filteringModes (none/basic/optimal/complete).",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = DanywhereColors.OnSurfaceMuted,
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 140.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(DanywhereColors.SurfaceContainer)
+                                .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(12.dp))
+                                .padding(12.dp),
+                        ) {
+                            BasicTextField(
+                                value = jsonInput,
+                                onValueChange = { jsonInput = it },
+                                textStyle = MonoSmallStyle.copy(color = DanywhereColors.OnSurface),
+                                cursorBrush = SolidColor(DanywhereColors.AuroraCyan),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                        ActionChip(
+                            label = "Terapkan JSON",
+                            accent = true,
+                            onClick = {
+                                val res = onImportUbolJson(jsonInput)
+                                if (res.isSuccess) {
+                                    feedbackError = false
+                                    feedbackMessage = "Konfigurasi JSON berhasil diterapkan."
+                                } else {
+                                    feedbackError = true
+                                    feedbackMessage = "JSON tidak valid: ${res.exceptionOrNull()?.message ?: "cek format"}"
+                                }
+                            },
+                        )
+                    }
+                }
+            }
+        }
+
+        if (!feedbackMessage.isNullOrBlank()) {
+            item {
+                Text(
+                    text = feedbackMessage.orEmpty(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (feedbackError) DanywhereColors.Error else DanywhereColors.AuroraEmerald,
+                )
+            }
+        }
+
+        item {
+            Text(
+                text = "Catatan: Android WebView tidak mendukung ekstensi Chromium/Firefox asli (uBO/uBOL). Halaman ini menjalankan engine native Danywhere dengan format aturan yang kompatibel.",
+                style = MaterialTheme.typography.bodySmall,
+                color = DanywhereColors.OnSurfaceMuted,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ToggleRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(16.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyMedium,
+                color = DanywhereColors.OnSurface,
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = DanywhereColors.OnSurfaceMuted,
+            )
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = DanywhereColors.OnAuroraCyan,
+                checkedTrackColor = DanywhereColors.AuroraCyan,
+                uncheckedThumbColor = DanywhereColors.OnSurfaceMuted,
+                uncheckedTrackColor = DanywhereColors.SurfaceContainer,
+            ),
+        )
+    }
+}
+
+@Composable
+private fun DomainEditorPanel(
+    title: String,
+    subtitle: String,
+    value: String,
+    placeholder: String,
+    buttonLabel: String,
+    onValueChange: (String) -> Unit,
+    onSave: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelSmall,
+            color = DanywhereColors.OnSurface.copy(alpha = 0.85f),
+        )
+        FlatPanel(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(20.dp),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = DanywhereColors.OnSurfaceMuted,
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 76.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(DanywhereColors.SurfaceContainer)
+                        .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(12.dp))
+                        .padding(12.dp),
+                ) {
+                    if (value.isBlank()) {
+                        Text(
+                            text = placeholder,
+                            style = MonoSmallStyle,
+                            color = DanywhereColors.OnSurfaceMuted.copy(alpha = 0.6f),
+                        )
+                    }
+                    BasicTextField(
+                        value = value,
+                        onValueChange = onValueChange,
+                        textStyle = MonoSmallStyle.copy(color = DanywhereColors.OnSurface),
+                        cursorBrush = SolidColor(DanywhereColors.AuroraCyan),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                ActionChip(
+                    label = buttonLabel,
+                    accent = true,
+                    onClick = onSave,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ActionChip(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
+    accent: Boolean = false,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(
+                if (accent) DanywhereColors.AuroraCyan.copy(alpha = 0.18f)
+                else Color.White.copy(alpha = 0.08f),
+            )
+            .border(
+                1.dp,
+                if (accent) DanywhereColors.AuroraCyan.copy(alpha = 0.45f)
+                else Color.White.copy(alpha = 0.12f),
+                RoundedCornerShape(12.dp),
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (icon != null) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (accent) DanywhereColors.AuroraCyan else DanywhereColors.OnSurface,
+                modifier = Modifier.size(15.dp),
+            )
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = if (accent) DanywhereColors.AuroraCyan else DanywhereColors.OnSurface,
+        )
+    }
+}

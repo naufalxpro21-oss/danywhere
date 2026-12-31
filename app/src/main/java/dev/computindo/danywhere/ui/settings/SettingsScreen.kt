@@ -75,6 +75,8 @@ fun SettingsScreen(
     onCheckYtDlpVersion: () -> Unit,
     onCheckYtDlpUpdate: () -> Unit,
     onOpenBackgroundSetup: () -> Unit,
+    adBlockStatusLabel: String = "Optimal",
+    onOpenAdBlockSettings: () -> Unit = {},
     appUpdateMessage: String? = null,
     appUpdateProgressPercent: Int? = null,
     isCheckingAppUpdate: Boolean = false,
@@ -393,6 +395,40 @@ fun SettingsScreen(
                                 enabled = !isClearingCache,
                                 accent = false,
                                 onClick = onClearBrowserCache,
+                            )
+                        }
+
+                        HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(onClick = onOpenAdBlockSettings)
+                                .padding(16.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Text(
+                                    text = "Blokir iklan (AdBlock)",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = DanywhereColors.OnSurface,
+                                )
+                                Text(
+                                    text = "Mode aktif: $adBlockStatusLabel • Atur filter, whitelist & JSON uBOL.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = DanywhereColors.OnSurfaceMuted,
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.Rounded.ChevronRight,
+                                contentDescription = null,
+                                tint = DanywhereColors.OnSurfaceMuted,
                             )
                         }
                     }

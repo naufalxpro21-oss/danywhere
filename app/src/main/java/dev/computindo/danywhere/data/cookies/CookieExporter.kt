@@ -46,7 +46,7 @@ object CookieExporter {
     )
 
     fun domainsForPlatform(platform: Platform): List<String> = when (platform) {
-        Platform.TIKTOK -> listOf("tiktok.com", "www.tiktok.com")
+        Platform.TIKTOK -> listOf("tiktok.com", "www.tiktok.com", "m.tiktok.com", "login.tiktok.com")
         Platform.INSTAGRAM -> listOf("i.instagram.com", "instagram.com", "www.instagram.com")
         Platform.FACEBOOK -> listOf("facebook.com", "m.facebook.com", "web.facebook.com", "www.facebook.com")
         Platform.THREADS -> listOf("instagram.com", "www.instagram.com", "threads.net", "www.threads.net", "threads.com", "www.threads.com")
@@ -181,7 +181,12 @@ object CookieExporter {
             .toMap()
         return when (platform) {
             Platform.INSTAGRAM, Platform.THREADS -> !map["sessionid"].isNullOrBlank()
-            Platform.TIKTOK -> !map["sessionid"].isNullOrBlank() || !map["sessionid_ss"].isNullOrBlank()
+            Platform.TIKTOK ->
+                !map["sessionid"].isNullOrBlank() ||
+                    !map["sessionid_ss"].isNullOrBlank() ||
+                    !map["sid_tt"].isNullOrBlank() ||
+                    !map["uid_tt"].isNullOrBlank() ||
+                    !map["sid_guard"].isNullOrBlank()
             Platform.FACEBOOK -> !map["c_user"].isNullOrBlank() && !map["xs"].isNullOrBlank()
             Platform.X -> !map["auth_token"].isNullOrBlank()
             Platform.YOUTUBE -> !map["sapisid"].isNullOrBlank() || !map["sid"].isNullOrBlank()
@@ -216,6 +221,18 @@ object CookieExporter {
         val pairs = domains.map { domain -> domain to cm.getCookie("https://$domain") }
         val allow = if (platform == Platform.INSTAGRAM) CORE_INSTAGRAM_COOKIES else null
         return mergeCookieHeaders(pairs, allowedNames = allow)
+    }
+
+    fun listCookieNamesForPlatform(platform: Platform): List<String> {
+        val header = exportCookieHeaderForPlatform(platform) ?: return emptyList()
+        return header.split(";")
+            .mapNotNull { part ->
+                val idx = part.indexOf('=')
+                if (idx <= 0) null
+                else part.substring(0, idx).trim().takeIf { it.isNotEmpty() }
+            }
+            .distinct()
+            .sorted()
     }
 
     fun sweepTempCookies(context: Context) {

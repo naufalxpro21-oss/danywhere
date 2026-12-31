@@ -34,13 +34,17 @@ class ThreadsExtractor(
 
     override suspend fun extract(url: String, cookieHeader: String?): MediaMetadata =
         withContext(Dispatchers.IO) {
+            val normalizedUrl = url
+                .replace("://www.threads.com/", "://www.threads.net/")
+                .replace("://threads.com/", "://www.threads.net/")
             val reqBuilder = Request.Builder()
-                .url(url)
+                .url(normalizedUrl)
                 .header(
                     "User-Agent",
                     "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36",
                 )
                 .header("Accept-Language", "id-ID,id;q=0.9,en-US;q=0.8,en;q=0.7")
+                .header("Referer", "https://www.threads.net/")
             if (!cookieHeader.isNullOrBlank()) {
                 reqBuilder.header("Cookie", cookieHeader)
             }
@@ -48,6 +52,9 @@ class ThreadsExtractor(
             val html = client.newCall(reqBuilder.build()).execute().use { resp ->
                 if (resp.code == 401 || resp.code == 403) {
                     error("Post Threads ini butuh login. Masuk dulu lewat Setelan → Akun terhubung.")
+                }
+                if (resp.code == 404) {
+                    error("Post Threads tidak ditemukan (HTTP 404). Mungkin sudah dihapus, URL tidak valid, atau dibatasi privasi.")
                 }
                 if (!resp.isSuccessful) {
                     error("Gagal membuka link Threads (HTTP ${resp.code}).")

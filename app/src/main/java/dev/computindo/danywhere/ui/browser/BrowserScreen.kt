@@ -38,6 +38,10 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Shield
+import dev.computindo.danywhere.download.LinkParser
+import dev.computindo.danywhere.sniffer.AdBlockerEngine
+import java.io.ByteArrayInputStream
 import androidx.compose.material.icons.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DownloadForOffline
@@ -99,6 +103,9 @@ fun BrowserScreen(
     pendingOpenUrl: String? = null,
     onConsumeOpenUrl: () -> Unit = {},
     burnTrigger: Int = 0,
+    adBlocker: AdBlockerEngine? = null,
+    onOpenAdBlockSettings: () -> Unit = {},
+    onDownloadCurrentPage: (String) -> Unit = {},
     onStreamsChanged: () -> Unit,
     onOpenStreamsSheet: () -> Unit,
     onOpenManualInput: () -> Unit,
@@ -112,11 +119,16 @@ fun BrowserScreen(
     var currentLoadedUrl by remember { mutableStateOf<String?>(null) }
     var homeForwardUrl by remember { mutableStateOf<String?>(null) }
     var loadProgress by remember { mutableIntStateOf(0) }
+    var adBlockedCount by remember { mutableIntStateOf(adBlocker?.blockedCount() ?: 0) }
     val currentUrlRef = remember { AtomicReference<String?>(null) }
     val webViewRef = remember { AtomicReference<WebView?>(null) }
     var webViewGeneration by remember { mutableIntStateOf(0) }
     var canGoBack by remember { mutableStateOf(false) }
     var canGoForward by remember { mutableStateOf(false) }
+    val parsedCurrentPage = remember(currentLoadedUrl) {
+        currentLoadedUrl?.let { LinkParser.parse(it) }
+            ?.takeIf { it.platform != dev.computindo.danywhere.download.Platform.WEB }
+    }
 
     fun returnToHomeState() {
         val last = currentLoadedUrl
@@ -422,6 +434,33 @@ fun BrowserScreen(
                                 )
                             }
                         }
+                        if (adBlocker != null) {
+                            Row(
+                                modifier = Modifier
+                                    .height(34.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(DanywhereColors.Surface.copy(alpha = 0.90f))
+                                    .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(10.dp))
+                                    .clickable(onClick = onOpenAdBlockSettings)
+                                    .padding(horizontal = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Shield,
+                                    contentDescription = "Pengaturan AdBlock",
+                                    tint = if (adBlocker.currentConfig().enabled) DanywhereColors.AuroraEmerald else DanywhereColors.OnSurfaceMuted,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                if (adBlockedCount > 0) {
+                                    Text(
+                                        text = if (adBlockedCount > 99) "99+" else "$adBlockedCount",
+                                        style = MonoSmallStyle,
+                                        color = DanywhereColors.AuroraEmerald,
+                                    )
+                                }
+                            }
+                        }
                         Box(
                             modifier = Modifier
                                 .size(34.dp)
@@ -553,6 +592,12 @@ fun BrowserScreen(
                                         object : ServiceWorkerClient() {
                                             override fun shouldInterceptRequest(request: WebResourceRequest?): WebResourceResponse? {
                                                 val reqUrl = request?.url?.toString()
+                                                if (reqUrl != null && adBlocker != null &&
+                                                    adBlocker.shouldBlockRequest(reqUrl, currentUrlRef.get(), request.isForMainFrame)
+                                                ) {
+                                                    post { adBlockedCount = adBlocker.blockedCount() }
+                                                    return WebResourceResponse("text/plain", "utf-8", 204, "Blocked", emptyMap(), ByteArrayInputStream(ByteArray(0)))
+                                                }
                                                 if (reqUrl != null && StreamDetector.isCandidateMediaUrl(reqUrl)) {
                                                     val added = detector.inspect(
                                                         url = reqUrl,
@@ -583,6 +628,12 @@ fun BrowserScreen(
                                         request: WebResourceRequest?,
                                     ): Boolean {
                                         val target = request?.url?.toString()
+                                        if (!target.isNullOrBlank() && adBlocker != null &&
+                                            adBlocker.shouldBlockPopupNavigation(target, currentUrlRef.get())
+                                        ) {
+                                            adBlockedCount = adBlocker.blockedCount()
+                                            return true
+                                        }
                                         return when (val action = WebViewNavigationHelper.classifyNavigation(target)) {
                                             NavigationAction.Allow -> false
                                             is NavigationAction.LoadFallback -> {
@@ -598,6 +649,12 @@ fun BrowserScreen(
                                         request: WebResourceRequest?,
                                     ): WebResourceResponse? {
                                         val reqUrl = request?.url?.toString()
+                                        if (reqUrl != null && adBlocker != null &&
+                                            adBlocker.shouldBlockRequest(reqUrl, currentUrlRef.get(), request.isForMainFrame)
+                                        ) {
+                                            view?.post { adBlockedCount = adBlocker.blockedCount() }
+                                            return WebResourceResponse("text/plain", "utf-8", 204, "Blocked", emptyMap(), ByteArrayInputStream(ByteArray(0)))
+                                        }
                                         if (reqUrl != null && StreamDetector.isCandidateMediaUrl(reqUrl)) {
                                             val added = detector.inspect(
                                                 url = reqUrl,
@@ -664,6 +721,9 @@ fun BrowserScreen(
                                                 if (detector.updatePageMetadata(url, pageTitle, cleaned)) {
                                                     view.post { onStreamsChanged() }
                                                 }
+                                            }
+                                            adBlocker?.cosmeticInjectionJs(url)?.let { cssJs ->
+                                                view?.evaluateJavascript(cssJs, null)
                                             }
                                         }
                                         loadProgress = 100
@@ -761,6 +821,42 @@ fun BrowserScreen(
                     tint = DanywhereColors.OnSurface.copy(alpha = 0.8f),
                     modifier = Modifier.size(18.dp),
                 )
+            }
+        } else if (parsedCurrentPage != null) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(bottom = 92.dp, start = 20.dp, end = 20.dp)
+                    .defaultMinSize(minHeight = 46.dp)
+                    .clip(CircleShape)
+                    .background(DanywhereColors.SurfaceGlass.copy(alpha = 0.94f))
+                    .border(1.dp, DanywhereColors.AuroraCyan.copy(alpha = 0.45f), CircleShape)
+                    .clickable { onDownloadCurrentPage(parsedCurrentPage.url) }
+                    .padding(start = 10.dp, end = 14.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.DownloadForOffline,
+                    contentDescription = null,
+                    tint = DanywhereColors.AuroraCyan,
+                    modifier = Modifier.size(20.dp),
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Text(
+                        text = "Download halaman ini",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = DanywhereColors.OnSurface,
+                        maxLines = 1,
+                    )
+                    Text(
+                        text = "Ambil via ${parsedCurrentPage.platform.displayName}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = DanywhereColors.OnSurfaceMuted,
+                        maxLines = 1,
+                    )
+                }
             }
         }
     }

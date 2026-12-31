@@ -75,5 +75,9 @@ class CookieExportTest {
         assertTrue(CookieExporter.hasSessionCookieInHeader(Platform.INSTAGRAM, "sessionid=valid_sess; csrftoken=abc"))
         assertFalse(CookieExporter.hasSessionCookieInHeader(Platform.FACEBOOK, "c_user=123; xs="))
         assertTrue(CookieExporter.hasSessionCookieInHeader(Platform.FACEBOOK, "c_user=123; xs=tok"))
+        assertTrue(CookieExporter.hasSessionCookieInHeader(Platform.TIKTOK, "sid_tt=abc123; msToken=x"))
+        assertTrue(CookieExporter.hasSessionCookieInHeader(Platform.TIKTOK, "uid_tt=u1"))
+        assertTrue(CookieExporter.hasSessionCookieInHeader(Platform.TIKTOK, "sid_guard=g1"))
+        assertTrue(CookieExporter.domainsForPlatform(Platform.TIKTOK).contains("m.tiktok.com"))
     }
 }
