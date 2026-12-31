@@ -48,4 +48,76 @@ class InstagramApiClientTest {
         assertEquals(1, result!!.items.size)
         assertEquals("https://cdn.example.com/large.jpg", result.items[0].downloadUrl)
     }
+
+    @Test
+    fun parsesLoggedOutGraphqlSingleAndCarousel() {
+        val singleJson = JSONObject(
+            """
+            {
+              "data": {
+                "xig_polaris_media": {
+                  "if_not_gated_logged_out": {
+                    "owner": {"username": "publicuser"},
+                    "caption": {"text": "Public photo caption"},
+                    "display_url": "https://cdn.example.com/display.jpg"
+                  }
+                }
+              }
+            }
+            """.trimIndent(),
+        )
+        val single = InstagramApiClient.parseCarouselFromApiJson("https://www.instagram.com/p/DhTFbUTzJ23/", singleJson)
+        assertNotNull(single)
+        assertEquals(1, single!!.items.size)
+        assertEquals("https://cdn.example.com/display.jpg", single.items[0].downloadUrl)
+        assertEquals("Public photo caption", single.title)
+
+        val videoJson = JSONObject(
+            """
+            {
+              "data": {
+                "xig_polaris_media": {
+                  "if_not_gated_logged_out": {
+                    "owner": {"username": "reeluser"},
+                    "video_url": "https://cdn.example.com/reel.mp4",
+                    "display_url": "https://cdn.example.com/thumb.jpg",
+                    "video_duration": 14.5
+                  }
+                }
+              }
+            }
+            """.trimIndent(),
+        )
+        val videoPair = InstagramApiClient.parseVideoMetadataFromApiJson("https://www.instagram.com/reel/ABC123/", videoJson)
+        assertNotNull(videoPair)
+        assertEquals("https://cdn.example.com/reel.mp4", videoPair!!.first)
+        assertEquals(14L, videoPair.second.durationSec)
+    }
+
+    @Test
+    fun extractsStoryTargetHighlightIdAndHtmlRelayJson() {
+        assertEquals(
+            "18089252668484051",
+            InstagramApiClient.extractHighlightId("https://www.instagram.com/stories/highlights/18089252668484051/"),
+        )
+        assertEquals(
+            "johndoe" to "3305951717468301433",
+            InstagramApiClient.extractStoryTarget("https://www.instagram.com/stories/johndoe/3305951717468301433/"),
+        )
+        assertEquals(
+            "johndoe" to null,
+            InstagramApiClient.extractStoryTarget("https://www.instagram.com/stories/johndoe/"),
+        )
+
+        val html = """
+            <html><body>
+            <script type="application/json">{"require":[["xig_polaris_media",{"if_not_gated_logged_out":{"display_url":"https://cdn.example.com/html.jpg","owner":{"username":"htmluser"}}}]]}</script>
+            </body></html>
+        """.trimIndent()
+        val extracted = InstagramApiClient.extractMediaJsonFromHtml(html)
+        assertNotNull(extracted)
+        val parsed = InstagramApiClient.parseCarouselFromApiJson("https://www.instagram.com/p/XYZ/", extracted!!)
+        assertNotNull(parsed)
+        assertEquals("https://cdn.example.com/html.jpg", parsed!!.items[0].downloadUrl)
+    }
 }

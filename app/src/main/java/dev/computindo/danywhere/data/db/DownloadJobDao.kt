@@ -36,6 +36,9 @@ interface DownloadJobDao {
     @Query("DELETE FROM download_jobs WHERE id = :id")
     suspend fun deleteById(id: String)
 
+    @Query("DELETE FROM download_jobs WHERE id IN (:ids)")
+    suspend fun deleteByIds(ids: List<String>)
+
     @Query("DELETE FROM download_jobs")
     suspend fun deleteAll()
 }

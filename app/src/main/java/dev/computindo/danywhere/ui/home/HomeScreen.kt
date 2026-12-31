@@ -35,10 +35,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -61,6 +57,8 @@ private val SupportedPlatforms = listOf("TT", "YT", "IG", "X", "FB", "TH", "PIN"
 @Composable
 fun HomeScreen(
     hazeState: HazeState,
+    linkText: String,
+    onLinkTextChange: (String) -> Unit,
     activeDownloads: List<DownloadJobEntity>,
     fetchStatusText: String?,
     fetchErrorText: String?,
@@ -74,7 +72,6 @@ fun HomeScreen(
     onTranscribeFileClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var linkText by remember { mutableStateOf("") }
     val clipboard = LocalClipboardManager.current
     val isLoading = !fetchStatusText.isNullOrBlank()
 
@@ -203,7 +200,7 @@ fun HomeScreen(
                             }
                             BasicTextField(
                                 value = linkText,
-                                onValueChange = { linkText = it },
+                                onValueChange = onLinkTextChange,
                                 singleLine = true,
                                 textStyle = MaterialTheme.typography.bodyMedium.copy(
                                     color = DanywhereColors.OnSurface,
@@ -220,7 +217,7 @@ fun HomeScreen(
                                 .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(12.dp))
                                 .clickable {
                                     clipboard.getText()?.text?.let { pasted ->
-                                        linkText = pasted.trim()
+                                        onLinkTextChange(pasted.trim())
                                     }
                                 }
                                 .padding(horizontal = 12.dp, vertical = 8.dp),

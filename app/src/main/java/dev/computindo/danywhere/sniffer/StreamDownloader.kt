@@ -2,6 +2,7 @@ package dev.computindo.danywhere.sniffer
 
 import android.content.Context
 import dev.computindo.danywhere.download.FfmpegRunner
+import dev.computindo.danywhere.download.ParallelDownloader
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -120,59 +121,33 @@ object StreamDownloader {
         return outputFile
     }
 
-    private fun downloadMp4Direct(
+    private suspend fun downloadMp4Direct(
         url: String,
         headers: Map<String, String>,
         outputFile: File,
         onProgress: (percent: Int) -> Unit,
     ): File {
-        val reqBuilder = Request.Builder().url(url)
-        headers.forEach { (k, v) ->
-            if (v.isNotBlank()) reqBuilder.header(k, v)
-        }
-        client.newCall(reqBuilder.build()).execute().use { resp ->
-            if (resp.code == 401 || resp.code == 403) {
+        try {
+            return ParallelDownloader.download(
+                url = url,
+                outputFile = outputFile,
+                headers = headers,
+                connections = ParallelDownloader.DEFAULT_CONNECTIONS,
+                client = client,
+                validateFirstChunk = { buffer, read ->
+                    val head = String(buffer, 0, minOf(read, 64), Charsets.ISO_8859_1).trimStart()
+                    if (head.startsWith("#EXTM3U") || head.startsWith("<!DOCTYPE", ignoreCase = true) || head.startsWith("<html", ignoreCase = true)) {
+                        error("Respons bukan file MP4 yang valid.")
+                    }
+                },
+                onProgress = { progress -> onProgress(progress.percent) },
+            )
+        } catch (t: Throwable) {
+            if (t.message == "HTTP 401" || t.message == "HTTP 403") {
                 error(EXPIRED_TOKEN_MESSAGE)
             }
-            if (!resp.isSuccessful) {
-                error("Gagal download MP4 (HTTP ${resp.code}).")
-            }
-            val contentType = resp.header("Content-Type").orEmpty().lowercase()
-            if (contentType.contains("text/html") || contentType.contains("application/json") || contentType.contains("mpegurl")) {
-                error("Link mengembalikan bukan file video (${contentType.ifBlank { "invalid content" }}).")
-            }
-            val body = resp.body ?: error("Respons video kosong.")
-            val total = body.contentLength()
-            var copied = 0L
-            var lastPct = -1
-
-            body.byteStream().use { input ->
-                outputFile.outputStream().use { output ->
-                    val buffer = ByteArray(16 * 1024)
-                    while (true) {
-                        val read = input.read(buffer)
-                        if (read == -1) break
-                        if (copied == 0L) {
-                            val head = String(buffer, 0, minOf(read, 64), Charsets.ISO_8859_1).trimStart()
-                            if (head.startsWith("#EXTM3U") || head.startsWith("<!DOCTYPE", ignoreCase = true) || head.startsWith("<html", ignoreCase = true)) {
-                                error("Respons bukan file MP4 yang valid.")
-                            }
-                        }
-                        output.write(buffer, 0, read)
-                        copied += read
-                        if (total > 0L) {
-                            val pct = ((copied * 100L) / total).toInt().coerceIn(0, 99)
-                            if (pct != lastPct) {
-                                lastPct = pct
-                                onProgress(pct)
-                            }
-                        }
-                    }
-                }
-            }
+            throw t
         }
-        onProgress(100)
-        return outputFile
     }
 
     private fun quoteArg(arg: String): String {

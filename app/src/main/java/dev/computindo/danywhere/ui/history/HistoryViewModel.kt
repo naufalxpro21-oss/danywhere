@@ -58,6 +58,16 @@ class HistoryViewModel(
         repository.clearTranscriptHistory()
     }
 
+    suspend fun deleteSelectedJobs(ids: Set<String>) {
+        if (ids.isEmpty()) return
+        repository.deleteDownloadJobs(ids)
+    }
+
+    suspend fun deleteSelectedTranscripts(ids: Set<String>) {
+        if (ids.isEmpty()) return
+        repository.deleteTranscripts(ids)
+    }
+
     suspend fun resetForRetry(jobId: String): DownloadJobEntity? {
         val current = repository.getDownloadJob(jobId) ?: return null
         val retried = current.copy(

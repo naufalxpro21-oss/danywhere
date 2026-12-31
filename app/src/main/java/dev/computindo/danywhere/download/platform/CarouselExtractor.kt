@@ -37,23 +37,35 @@ class CarouselExtractor(
         url: String,
         platform: Platform,
         cookieHeader: String? = null,
+        userAgent: String? = null,
     ): CarouselResult = withContext(Dispatchers.IO) {
         var igApiError: String? = null
-        if (platform == Platform.INSTAGRAM && InstagramApiClient.extractShortcode(url) != null) {
-            val apiAttempt = runCatching {
-                val json = InstagramApiClient.fetchMediaInfoJson(url, cookieHeader)
-                InstagramApiClient.parseCarouselFromApiJson(url, json)
+        if (platform == Platform.INSTAGRAM) {
+            if (InstagramApiClient.extractShortcode(url) != null) {
+                val apiAttempt = runCatching {
+                    val json = InstagramApiClient.fetchMediaInfoJson(url, cookieHeader, userAgent)
+                    InstagramApiClient.parseCarouselFromApiJson(url, json)
+                }
+                val apiResult = apiAttempt.getOrNull()
+                if (apiResult != null) return@withContext apiResult
+                igApiError = apiAttempt.exceptionOrNull()?.message
+            } else if (InstagramApiClient.extractHighlightId(url) != null || InstagramApiClient.extractStoryTarget(url) != null) {
+                val storyAttempt = runCatching {
+                    val json = InstagramApiClient.fetchStoryOrHighlightJson(url, cookieHeader, userAgent)
+                    json?.let { InstagramApiClient.parseCarouselFromApiJson(url, it) }
+                }
+                val storyResult = storyAttempt.getOrNull()
+                if (storyResult != null) return@withContext storyResult
+                igApiError = storyAttempt.exceptionOrNull()?.message
             }
-            val apiResult = apiAttempt.getOrNull()
-            if (apiResult != null) return@withContext apiResult
-            igApiError = apiAttempt.exceptionOrNull()?.message
         }
 
         val reqBuilder = Request.Builder()
             .url(url)
             .header(
                 "User-Agent",
-                "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36",
+                userAgent?.takeIf { it.isNotBlank() }
+                    ?: "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
             )
             .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8")
             .header("Accept-Language", "en-US,en;q=0.9,id;q=0.8")
@@ -69,10 +81,16 @@ class CarouselExtractor(
             resp.request.url.toString() to resp.body?.string().orEmpty()
         }
 
+        if (platform == Platform.INSTAGRAM) {
+            InstagramApiClient.extractMediaJsonFromHtml(html)?.let { relayJson ->
+                InstagramApiClient.parseCarouselFromApiJson(url, relayJson)?.let { return@withContext it }
+            }
+        }
+
         if (finalUrl.contains("/accounts/login", ignoreCase = true) ||
             finalUrl.contains("facebook.com/login.php", ignoreCase = true)
         ) {
-            error("Konten ini butuh login. Coba login dulu di Setelan → Akun terhubung.")
+            error(igApiError ?: "Konten ini butuh login. Coba login dulu di Setelan → Akun terhubung.")
         }
 
         val urls = extractImageUrls(html)

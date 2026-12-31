@@ -38,6 +38,7 @@ private class InMemoryDownloadDao : DownloadJobDao {
         map.value = map.value + (id to existing.copy(status = status, progressPercent = progress, downloadedBytes = downloadedBytes, errorMessage = error, updatedAtMs = updatedAtMs))
     }
     override suspend fun deleteById(id: String) { map.value = map.value - id }
+    override suspend fun deleteByIds(ids: List<String>) { map.value = map.value - ids.toSet() }
     override suspend fun deleteAll() { map.value = emptyMap() }
 }
 
@@ -49,6 +50,7 @@ private class InMemoryTranscriptDao : TranscriptDao {
     override suspend fun getById(id: String): TranscriptEntity? = map.value[id]
     override suspend fun upsert(transcript: TranscriptEntity) { map.value = map.value + (transcript.id to transcript) }
     override suspend fun deleteById(id: String) { map.value = map.value - id }
+    override suspend fun deleteByIds(ids: List<String>) { map.value = map.value - ids.toSet() }
     override suspend fun deleteAll() { map.value = emptyMap() }
 }
 
@@ -76,5 +78,26 @@ class HistoryViewModelTest {
         assertNotNull(retried)
         assertEquals(JobStatus.QUEUED, retried!!.status)
         assertEquals(0, retried.progressPercent)
+    }
+
+    @Test
+    fun deletesOnlySelectedJobsAndTranscripts() = runTest {
+        val repo = DanywhereRepository(InMemoryDownloadDao(), InMemoryTranscriptDao())
+        val vm = HistoryViewModel(repo)
+        repo.saveDownloadJob(DownloadJobEntity("1", "https://a", "Satu", "IG", "HD", "image/jpeg", status = JobStatus.DONE))
+        repo.saveDownloadJob(DownloadJobEntity("2", "https://b", "Dua", "TT", "720p", "video/mp4", status = JobStatus.DONE))
+        repo.saveDownloadJob(DownloadJobEntity("3", "https://c", "Tiga", "YT", "1080p", "video/mp4", status = JobStatus.FAILED))
+
+        vm.deleteSelectedJobs(setOf("1", "3"))
+        assertEquals(listOf("2"), vm.uiState.first().items.map { it.id })
+
+        repo.saveTranscript(
+            TranscriptEntity("t1", "s1", "File A", "Transkrip 1", status = JobStatus.DONE),
+        )
+        repo.saveTranscript(
+            TranscriptEntity("t2", "s2", "File B", "Transkrip 2", status = JobStatus.DONE),
+        )
+        vm.deleteSelectedTranscripts(setOf("t1"))
+        assertEquals(listOf("t2"), repo.observeTranscripts().first().map { it.id })
     }
 }

@@ -71,10 +71,14 @@ class DownloadService : Service() {
                 val streamUrl = intent.getStringExtra(EXTRA_STREAM_URL) ?: return START_NOT_STICKY
                 val headersJson = intent.getStringExtra(EXTRA_HEADERS_JSON) ?: "{}"
                 val isHls = intent.getBooleanExtra(EXTRA_IS_HLS, false)
-                val fileName = intent.getStringExtra(EXTRA_FILE_NAME) ?: "stream_$jobId.mp4"
+                val fileName = intent.getStringExtra(EXTRA_CUSTOM_FILE_NAME)
+                    ?: intent.getStringExtra(EXTRA_FILE_NAME)
+                    ?: "stream_$jobId.mp4"
+                val targetFolder = intent.getStringExtra(EXTRA_TARGET_FOLDER)
+                val targetTreeUri = intent.getStringExtra(EXTRA_TARGET_TREE_URI)
 
                 startForegroundCompat(buildProgressNotification(jobId, fileName, 0))
-                runStreamDownload(jobId, streamUrl, headersJson, isHls, fileName)
+                runStreamDownload(jobId, streamUrl, headersJson, isHls, fileName, targetFolder, targetTreeUri)
             }
             ACTION_START -> {
                 val jobId = intent.getStringExtra(EXTRA_JOB_ID) ?: return START_NOT_STICKY
@@ -84,6 +88,9 @@ class DownloadService : Service() {
                 val mimeType = intent.getStringExtra(EXTRA_MIME_TYPE) ?: "video/mp4"
                 val isAudioOnly = intent.getBooleanExtra(EXTRA_IS_AUDIO_ONLY, false)
                 val qualityLabel = intent.getStringExtra(EXTRA_QUALITY_LABEL) ?: "Video"
+                val customFileName = intent.getStringExtra(EXTRA_CUSTOM_FILE_NAME)
+                val targetFolder = intent.getStringExtra(EXTRA_TARGET_FOLDER)
+                val targetTreeUri = intent.getStringExtra(EXTRA_TARGET_TREE_URI)
 
                 startForegroundCompat(buildProgressNotification(jobId, "Menyiapkan download...", 0))
                 runDownload(
@@ -97,6 +104,9 @@ class DownloadService : Service() {
                         mimeType = mimeType,
                         estimatedBytes = null,
                     ),
+                    customFileName = customFileName,
+                    targetFolder = targetFolder,
+                    targetTreeUri = targetTreeUri,
                 )
             }
         }
@@ -109,6 +119,8 @@ class DownloadService : Service() {
         headersJson: String,
         isHls: Boolean,
         fileName: String,
+        targetFolder: String?,
+        targetTreeUri: String?,
     ) {
         activeJobId = jobId
         activeRunner = serviceScope.launch {
@@ -131,8 +143,7 @@ class DownloadService : Service() {
                         if (v.isNotBlank()) put(k, v)
                     }
                 }
-                val safeName = MediaStoreSaver.sanitizeFileName(fileName.ifBlank { existing.title })
-                    .let { if (it.endsWith(".mp4", ignoreCase = true)) it else "$it.mp4" }
+                val safeName = SaveDestination.resolveDisplayName(fileName, existing.title, "mp4")
                 val outTemp = File(tempDir, "${jobId}.mp4")
                 tempFile = outTemp
 
@@ -156,13 +167,16 @@ class DownloadService : Service() {
                     },
                 )
 
-                val folder = app.settingsRepository.settings.first().downloadFolder
-                val savedUri = MediaStoreSaver.saveToDownloads(
+                val savedSettings = app.settingsRepository.settings.first()
+                val folder = targetFolder?.takeIf { it.isNotBlank() } ?: savedSettings.downloadFolder
+                val treeUri = targetTreeUri ?: savedSettings.downloadTreeUri.takeIf { it.isNotBlank() }
+                val savedUri = MediaStoreSaver.saveToTarget(
                     context = this@DownloadService,
                     sourceFile = outTemp,
                     displayName = safeName,
                     mimeType = "video/mp4",
                     relativeSubfolder = folder,
+                    treeUri = treeUri,
                 )
 
                 val completed = existing.copy(
@@ -203,7 +217,13 @@ class DownloadService : Service() {
         }
     }
 
-    private fun runDownload(jobId: String, option: DownloadFormatOption) {
+    private fun runDownload(
+        jobId: String,
+        option: DownloadFormatOption,
+        customFileName: String? = null,
+        targetFolder: String? = null,
+        targetTreeUri: String? = null,
+    ) {
         activeJobId = jobId
         activeRunner = serviceScope.launch {
             val tempDir = File(cacheDir, "ytdlp_work")
@@ -217,9 +237,12 @@ class DownloadService : Service() {
                     downloadedBytes = 0L,
                     errorMessage = null,
                 )
-                val folder = app.settingsRepository.settings.first().downloadFolder
-                val title = existing.title.ifBlank { "danywhere_$jobId" }
+                val savedSettings = app.settingsRepository.settings.first()
+                val folder = targetFolder?.takeIf { it.isNotBlank() } ?: savedSettings.downloadFolder
+                val treeUri = targetTreeUri ?: savedSettings.downloadTreeUri.takeIf { it.isNotBlank() }
+                val title = customFileName?.takeIf { it.isNotBlank() } ?: existing.title.ifBlank { "danywhere_$jobId" }
                 val platform = LinkParser.detectPlatform(existing.sourceUrl)
+                val userAgent = if (platform == Platform.INSTAGRAM) CookieExporter.defaultUserAgent(this@DownloadService) else null
 
                 tempFile = CookieExporter.withTempCookieFile(this@DownloadService, platform) { cookieFile ->
                     app.ytDlpEngine.downloadToTempFile(
@@ -228,6 +251,7 @@ class DownloadService : Service() {
                         option = option,
                         workDir = tempDir,
                         cookieFile = cookieFile,
+                        userAgent = userAgent,
                         onProgress = { pct, _ ->
                             notify(buildProgressNotification(jobId, title, pct))
                             serviceScope.launch {
@@ -243,13 +267,14 @@ class DownloadService : Service() {
                     )
                 }
 
-                val displayName = "${MediaStoreSaver.sanitizeFileName(title)}.${option.outputExt}"
-                val savedUri = MediaStoreSaver.saveToDownloads(
+                val displayName = SaveDestination.resolveDisplayName(customFileName, existing.title.ifBlank { "danywhere_$jobId" }, option.outputExt)
+                val savedUri = MediaStoreSaver.saveToTarget(
                     context = this@DownloadService,
                     sourceFile = tempFile,
                     displayName = displayName,
                     mimeType = option.mimeType,
                     relativeSubfolder = folder,
+                    treeUri = treeUri,
                 )
 
                 val completed = existing.copy(
@@ -441,11 +466,17 @@ class DownloadService : Service() {
         const val EXTRA_HEADERS_JSON = "headers_json"
         const val EXTRA_IS_HLS = "is_hls"
         const val EXTRA_FILE_NAME = "file_name"
+        const val EXTRA_CUSTOM_FILE_NAME = "custom_file_name"
+        const val EXTRA_TARGET_FOLDER = "target_folder"
+        const val EXTRA_TARGET_TREE_URI = "target_tree_uri"
 
         fun enqueue(
             context: Context,
             job: DownloadJobEntity,
             option: DownloadFormatOption,
+            customFileName: String? = null,
+            targetFolder: String? = null,
+            targetTreeUri: String? = null,
         ) {
             val intent = Intent(context, DownloadService::class.java).apply {
                 action = ACTION_START
@@ -455,6 +486,9 @@ class DownloadService : Service() {
                 putExtra(EXTRA_MIME_TYPE, option.mimeType)
                 putExtra(EXTRA_IS_AUDIO_ONLY, option.isAudioOnly)
                 putExtra(EXTRA_QUALITY_LABEL, option.label)
+                if (!customFileName.isNullOrBlank()) putExtra(EXTRA_CUSTOM_FILE_NAME, customFileName)
+                if (!targetFolder.isNullOrBlank()) putExtra(EXTRA_TARGET_FOLDER, targetFolder)
+                if (!targetTreeUri.isNullOrBlank()) putExtra(EXTRA_TARGET_TREE_URI, targetTreeUri)
             }
             context.startForegroundService(intent)
         }
@@ -466,6 +500,8 @@ class DownloadService : Service() {
             headers: Map<String, String>,
             isHls: Boolean,
             fileName: String,
+            targetFolder: String? = null,
+            targetTreeUri: String? = null,
         ) {
             val json = JSONObject().apply {
                 headers.forEach { (k, v) -> put(k, v) }
@@ -477,6 +513,9 @@ class DownloadService : Service() {
                 putExtra(EXTRA_HEADERS_JSON, json)
                 putExtra(EXTRA_IS_HLS, isHls)
                 putExtra(EXTRA_FILE_NAME, fileName)
+                putExtra(EXTRA_CUSTOM_FILE_NAME, fileName)
+                if (!targetFolder.isNullOrBlank()) putExtra(EXTRA_TARGET_FOLDER, targetFolder)
+                if (!targetTreeUri.isNullOrBlank()) putExtra(EXTRA_TARGET_TREE_URI, targetTreeUri)
             }
             context.startForegroundService(intent)
         }

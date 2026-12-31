@@ -1,6 +1,7 @@
 package dev.computindo.danywhere
 
 import android.app.Application
+import dev.computindo.danywhere.data.cookies.CookieExporter
 import dev.computindo.danywhere.data.db.DanywhereDatabase
 import dev.computindo.danywhere.data.repository.DanywhereRepository
 import dev.computindo.danywhere.data.settings.SettingsRepository
@@ -34,6 +35,7 @@ class DanywhereApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        CookieExporter.sweepTempCookies(this)
         database = DanywhereDatabase.getInstance(this)
         repository = DanywhereRepository(
             downloadJobDao = database.downloadJobDao(),

@@ -1,8 +1,10 @@
 package dev.computindo.danywhere.ui.history
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,7 +21,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CheckBox
+import androidx.compose.material.icons.rounded.CheckBoxOutlineBlank
+import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.History
@@ -52,6 +58,7 @@ import dev.computindo.danywhere.ui.components.FlatPanel
 import dev.computindo.danywhere.ui.theme.DanywhereColors
 import dev.computindo.danywhere.ui.theme.MonoSmallStyle
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun HistoryScreen(
     uiState: HistoryUiState,
@@ -62,10 +69,16 @@ fun HistoryScreen(
     onOpenTranscript: (TranscriptEntity) -> Unit,
     onCancelTranscript: (TranscriptEntity) -> Unit,
     onClearHistory: () -> Unit = {},
+    onDeleteSelectedJobs: (Set<String>) -> Unit = {},
+    onDeleteSelectedTranscripts: (Set<String>) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var selectedTab by remember { mutableIntStateOf(0) } // 0 = File, 1 = Transkrip
     var showClearConfirm by remember { mutableStateOf(false) }
+    var showDeleteSelectedConfirm by remember { mutableStateOf(false) }
+    var selectionMode by remember { mutableStateOf(false) }
+    var selectedJobIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var selectedTranscriptIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     val hasAnyHistory = uiState.items.isNotEmpty() || transcripts.isNotEmpty()
     val q = uiState.query.trim()
     val filteredTranscripts = remember(transcripts, q) {
@@ -74,6 +87,25 @@ fun HistoryScreen(
             it.title.contains(q, ignoreCase = true) ||
                 it.sourceLabel.contains(q, ignoreCase = true)
         }
+    }
+    val visibleIds = if (selectedTab == 0) uiState.items.map { it.id }.toSet() else filteredTranscripts.map { it.id }.toSet()
+    val activeSelectedIds = if (selectedTab == 0) selectedJobIds else selectedTranscriptIds
+    val allVisibleSelected = visibleIds.isNotEmpty() && visibleIds.all { it in activeSelectedIds }
+
+    fun exitSelectionMode() {
+        selectionMode = false
+        selectedJobIds = emptySet()
+        selectedTranscriptIds = emptySet()
+    }
+
+    fun toggleJobSelection(id: String) {
+        selectedJobIds = if (id in selectedJobIds) selectedJobIds - id else selectedJobIds + id
+        if (selectedJobIds.isEmpty() && selectedTab == 0) selectionMode = false
+    }
+
+    fun toggleTranscriptSelection(id: String) {
+        selectedTranscriptIds = if (id in selectedTranscriptIds) selectedTranscriptIds - id else selectedTranscriptIds + id
+        if (selectedTranscriptIds.isEmpty() && selectedTab == 1) selectionMode = false
     }
 
     if (showClearConfirm) {
@@ -87,6 +119,7 @@ fun HistoryScreen(
                 TextButton(
                     onClick = {
                         showClearConfirm = false
+                        exitSelectionMode()
                         onClearHistory()
                     },
                 ) {
@@ -95,6 +128,37 @@ fun HistoryScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showClearConfirm = false }) {
+                    Text("Batal")
+                }
+            },
+        )
+    }
+
+    if (showDeleteSelectedConfirm) {
+        val count = activeSelectedIds.size
+        AlertDialog(
+            onDismissRequest = { showDeleteSelectedConfirm = false },
+            title = { Text("Hapus $count item terpilih?") },
+            text = {
+                Text("Hanya menghapus daftar riwayat di dalam aplikasi. File hasil download di HP tidak akan dihapus.")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDeleteSelectedConfirm = false
+                        if (selectedTab == 0) {
+                            onDeleteSelectedJobs(selectedJobIds)
+                        } else {
+                            onDeleteSelectedTranscripts(selectedTranscriptIds)
+                        }
+                        exitSelectionMode()
+                    },
+                ) {
+                    Text("Hapus", color = DanywhereColors.Error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteSelectedConfirm = false }) {
                     Text("Batal")
                 }
             },
@@ -117,34 +181,132 @@ fun HistoryScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = "Riwayat",
-                    style = MaterialTheme.typography.headlineLarge,
-                    color = DanywhereColors.OnBackground,
-                )
-                if (hasAnyHistory) {
+                if (selectionMode) {
                     Row(
-                        modifier = Modifier
-                            .defaultMinSize(minHeight = 36.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(Color.White.copy(alpha = 0.08f))
-                            .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(12.dp))
-                            .clickable { showClearConfirm = true }
-                            .padding(horizontal = 12.dp, vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.DeleteSweep,
-                            contentDescription = "Hapus riwayat",
-                            tint = DanywhereColors.OnSurface,
-                            modifier = Modifier.size(16.dp),
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Color.White.copy(alpha = 0.08f))
+                                .clickable { exitSelectionMode() },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Batal pilih",
+                                tint = DanywhereColors.OnSurface,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
                         Text(
-                            text = "Bersihkan",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = DanywhereColors.OnSurface,
+                            text = "${activeSelectedIds.size} dipilih",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = DanywhereColors.OnBackground,
                         )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = if (allVisibleSelected) "Batal semua" else "Pilih semua",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = DanywhereColors.AuroraCyan,
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 36.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Color.White.copy(alpha = 0.08f))
+                                .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(10.dp))
+                                .clickable {
+                                    if (selectedTab == 0) {
+                                        selectedJobIds = if (allVisibleSelected) emptySet() else visibleIds
+                                    } else {
+                                        selectedTranscriptIds = if (allVisibleSelected) emptySet() else visibleIds
+                                    }
+                                }
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                        )
+                        Row(
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 36.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(DanywhereColors.Error.copy(alpha = if (activeSelectedIds.isNotEmpty()) 0.20f else 0.08f))
+                                .border(1.dp, DanywhereColors.Error.copy(alpha = 0.40f), RoundedCornerShape(10.dp))
+                                .clickable(enabled = activeSelectedIds.isNotEmpty()) { showDeleteSelectedConfirm = true }
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Delete,
+                                contentDescription = "Hapus terpilih",
+                                tint = DanywhereColors.Error,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = "Hapus",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = DanywhereColors.Error,
+                            )
+                        }
+                    }
+                } else {
+                    Text(
+                        text = "Riwayat",
+                        style = MaterialTheme.typography.headlineLarge,
+                        color = DanywhereColors.OnBackground,
+                    )
+                    if (hasAnyHistory) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (visibleIds.isNotEmpty()) {
+                                Row(
+                                    modifier = Modifier
+                                        .defaultMinSize(minHeight = 36.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(Color.White.copy(alpha = 0.08f))
+                                        .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(12.dp))
+                                        .clickable { selectionMode = true }
+                                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Checklist,
+                                        contentDescription = "Mode pilih",
+                                        tint = DanywhereColors.AuroraCyan,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Text(
+                                        text = "Pilih",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = DanywhereColors.AuroraCyan,
+                                    )
+                                }
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = 36.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(Color.White.copy(alpha = 0.08f))
+                                    .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(12.dp))
+                                    .clickable { showClearConfirm = true }
+                                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.DeleteSweep,
+                                    contentDescription = "Hapus riwayat",
+                                    tint = DanywhereColors.OnSurface,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Text(
+                                    text = "Bersihkan",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = DanywhereColors.OnSurface,
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -162,13 +324,19 @@ fun HistoryScreen(
                 SegmentTab(
                     label = "File (${uiState.items.size})",
                     selected = selectedTab == 0,
-                    onClick = { selectedTab = 0 },
+                    onClick = {
+                        if (selectedTab != 0) exitSelectionMode()
+                        selectedTab = 0
+                    },
                     modifier = Modifier.weight(1f),
                 )
                 SegmentTab(
                     label = "Transkrip (${filteredTranscripts.size})",
                     selected = selectedTab == 1,
-                    onClick = { selectedTab = 1 },
+                    onClick = {
+                        if (selectedTab != 1) exitSelectionMode()
+                        selectedTab = 1
+                    },
                     modifier = Modifier.weight(1f),
                 )
             }
@@ -241,6 +409,12 @@ fun HistoryScreen(
                     items(uiState.items, key = { it.id }) { job ->
                         HistoryJobCard(
                             job = job,
+                            selectionMode = selectionMode,
+                            selected = job.id in selectedJobIds,
+                            onToggleSelect = {
+                                if (!selectionMode) selectionMode = true
+                                toggleJobSelection(job.id)
+                            },
                             onCancel = { onCancelJob(job) },
                             onRetry = { onRetryJob(job) },
                         )
@@ -258,7 +432,15 @@ fun HistoryScreen(
                     items(filteredTranscripts, key = { it.id }) { item ->
                         TranscriptHistoryCard(
                             item = item,
-                            onClick = { onOpenTranscript(item) },
+                            selectionMode = selectionMode,
+                            selected = item.id in selectedTranscriptIds,
+                            onToggleSelect = {
+                                if (!selectionMode) selectionMode = true
+                                toggleTranscriptSelection(item.id)
+                            },
+                            onClick = {
+                                if (selectionMode) toggleTranscriptSelection(item.id) else onOpenTranscript(item)
+                            },
                             onCancel = { onCancelTranscript(item) },
                         )
                     }
@@ -325,9 +507,13 @@ private fun EmptyHistoryCard(title: String, subtitle: String) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun TranscriptHistoryCard(
     item: TranscriptEntity,
+    selectionMode: Boolean,
+    selected: Boolean,
+    onToggleSelect: () -> Unit,
     onClick: () -> Unit,
     onCancel: () -> Unit,
 ) {
@@ -342,8 +528,12 @@ private fun TranscriptHistoryCard(
     FlatPanel(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick),
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onToggleSelect,
+            ),
         shape = RoundedCornerShape(20.dp),
+        borderColor = if (selected) DanywhereColors.AuroraCyan.copy(alpha = 0.72f) else Color.White.copy(alpha = 0.10f),
     ) {
         Column(
             modifier = Modifier
@@ -356,6 +546,14 @@ private fun TranscriptHistoryCard(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                if (selectionMode) {
+                    Icon(
+                        imageVector = if (selected) Icons.Rounded.CheckBox else Icons.Rounded.CheckBoxOutlineBlank,
+                        contentDescription = null,
+                        tint = if (selected) DanywhereColors.AuroraCyan else DanywhereColors.OnSurfaceMuted,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
                 Icon(
                     imageVector = Icons.Rounded.GraphicEq,
                     contentDescription = null,
@@ -447,9 +645,13 @@ private fun TranscriptHistoryCard(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun HistoryJobCard(
     job: DownloadJobEntity,
+    selectionMode: Boolean,
+    selected: Boolean,
+    onToggleSelect: () -> Unit,
     onCancel: () -> Unit,
     onRetry: () -> Unit,
 ) {
@@ -463,8 +665,14 @@ private fun HistoryJobCard(
     }
 
     FlatPanel(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .combinedClickable(
+                onClick = { if (selectionMode) onToggleSelect() },
+                onLongClick = onToggleSelect,
+            ),
         shape = RoundedCornerShape(20.dp),
+        borderColor = if (selected) DanywhereColors.AuroraCyan.copy(alpha = 0.72f) else Color.White.copy(alpha = 0.10f),
     ) {
         Column(
             modifier = Modifier
@@ -474,9 +682,19 @@ private fun HistoryJobCard(
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.Top,
             ) {
+                if (selectionMode) {
+                    Icon(
+                        imageVector = if (selected) Icons.Rounded.CheckBox else Icons.Rounded.CheckBoxOutlineBlank,
+                        contentDescription = null,
+                        tint = if (selected) DanywhereColors.AuroraCyan else DanywhereColors.OnSurfaceMuted,
+                        modifier = Modifier
+                            .padding(top = 2.dp)
+                            .size(22.dp),
+                    )
+                }
                 Column(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(3.dp),

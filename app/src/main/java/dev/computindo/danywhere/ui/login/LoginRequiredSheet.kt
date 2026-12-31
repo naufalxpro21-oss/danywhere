@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.LockPerson
 import androidx.compose.material.icons.rounded.Login
@@ -41,6 +42,7 @@ fun LoginRequiredSheet(
     hazeState: HazeState,
     onLoginClick: () -> Unit,
     onDismiss: () -> Unit,
+    onOpenInBrowser: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     GlassSheet(hazeState = hazeState, modifier = modifier) {
@@ -134,6 +136,33 @@ fun LoginRequiredSheet(
                 onClick = onLoginClick,
                 modifier = Modifier.fillMaxWidth(),
             )
+
+            if (onOpenInBrowser != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(DanywhereColors.AuroraCyan.copy(alpha = 0.12f))
+                        .border(1.dp, DanywhereColors.AuroraCyan.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
+                        .clickable(onClick = onOpenInBrowser)
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Language,
+                        contentDescription = null,
+                        tint = DanywhereColors.AuroraCyan,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = "Buka di Browser",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = DanywhereColors.AuroraCyan,
+                    )
+                }
+            }
 
             Box(
                 modifier = Modifier

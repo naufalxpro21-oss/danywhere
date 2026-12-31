@@ -12,9 +12,11 @@ import android.webkit.WebSettings
 import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,8 +24,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -35,11 +40,12 @@ import androidx.compose.material.icons.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DownloadForOffline
 import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Terminal
-import androidx.compose.material.icons.rounded.TravelExplore
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -47,6 +53,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -59,15 +66,23 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import dev.chrisbanes.haze.HazeState
 import dev.computindo.danywhere.sniffer.DetectedStream
 import dev.computindo.danywhere.sniffer.StreamDetector
-import dev.computindo.danywhere.ui.components.FlatPanel
 import dev.computindo.danywhere.ui.theme.DanywhereColors
 import dev.computindo.danywhere.ui.theme.MonoSmallStyle
 import java.util.concurrent.atomic.AtomicReference
+
+private val QuickShortcuts = listOf(
+    "Instagram" to "https://www.instagram.com/",
+    "TikTok" to "https://www.tiktok.com/",
+    "Facebook" to "https://m.facebook.com/",
+    "X" to "https://x.com/",
+    "YouTube" to "https://m.youtube.com/",
+)
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -75,6 +90,9 @@ fun BrowserScreen(
     detector: StreamDetector,
     detectedStreams: List<DetectedStream>,
     incognitoMode: Boolean,
+    isVisible: Boolean = true,
+    pendingOpenUrl: String? = null,
+    onConsumeOpenUrl: () -> Unit = {},
     burnTrigger: Int = 0,
     onStreamsChanged: () -> Unit,
     onOpenStreamsSheet: () -> Unit,
@@ -87,10 +105,36 @@ fun BrowserScreen(
     val keyboardController = LocalSoftwareKeyboardController.current
     var addressText by remember { mutableStateOf("") }
     var currentLoadedUrl by remember { mutableStateOf<String?>(null) }
+    var homeForwardUrl by remember { mutableStateOf<String?>(null) }
+    var loadProgress by remember { mutableIntStateOf(0) }
     val currentUrlRef = remember { AtomicReference<String?>(null) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var canGoBack by remember { mutableStateOf(false) }
     var canGoForward by remember { mutableStateOf(false) }
+
+    fun returnToHomeState() {
+        val last = currentLoadedUrl
+        if (!last.isNullOrBlank()) {
+            homeForwardUrl = last
+        }
+        webViewRef?.let { wv ->
+            runCatching {
+                wv.stopLoading()
+                wv.destroy()
+            }
+        }
+        webViewRef = null
+        addressText = ""
+        currentLoadedUrl = null
+        currentUrlRef.set(null)
+        loadProgress = 0
+        canGoBack = false
+        canGoForward = homeForwardUrl != null
+        detector.clear()
+        onStreamsChanged()
+        focusManager.clearFocus()
+        keyboardController?.hide()
+    }
 
     fun resetBrowserTab(clearStorageAndCache: Boolean) {
         webViewRef?.let { wv ->
@@ -105,9 +149,13 @@ fun BrowserScreen(
                 }
             }
         }
+        if (clearStorageAndCache) {
+            homeForwardUrl = null
+        }
         addressText = ""
         currentLoadedUrl = null
         currentUrlRef.set(null)
+        loadProgress = 0
         canGoBack = false
         canGoForward = false
         detector.clear()
@@ -155,7 +203,7 @@ fun BrowserScreen(
         }
     }
 
-    fun navigate(raw: String) {
+    fun navigate(raw: String, clearForwardHome: Boolean = true) {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return
         val url = when {
@@ -163,9 +211,14 @@ fun BrowserScreen(
             trimmed.contains(".") && !trimmed.contains(" ") -> "https://$trimmed"
             else -> "https://duckduckgo.com/?q=${java.net.URLEncoder.encode(trimmed, "UTF-8")}"
         }
+        if (clearForwardHome) {
+            homeForwardUrl = null
+        }
         addressText = url
         currentLoadedUrl = url
         currentUrlRef.set(url)
+        loadProgress = 10
+        canGoBack = true
         detector.clear()
         onStreamsChanged()
         focusManager.clearFocus()
@@ -173,40 +226,64 @@ fun BrowserScreen(
         webViewRef?.loadUrl(url)
     }
 
+    LaunchedEffect(pendingOpenUrl) {
+        if (!pendingOpenUrl.isNullOrBlank()) {
+            navigate(pendingOpenUrl)
+            onConsumeOpenUrl()
+        }
+    }
+
+    BackHandler(enabled = isVisible && currentLoadedUrl != null) {
+        val wv = webViewRef
+        if (wv != null && wv.canGoBack()) {
+            wv.goBack()
+            canGoBack = true
+            canGoForward = wv.canGoForward()
+        } else {
+            returnToHomeState()
+        }
+    }
+
     Box(modifier = modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Browser Top Chrome
+            // Browser Top Chrome (compact, ghost controls)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(DanywhereColors.Background.copy(alpha = 0.72f))
-                    .border(1.dp, Color.White.copy(alpha = 0.08f))
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                    .background(DanywhereColors.Background.copy(alpha = 0.88f))
+                    .padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .defaultMinSize(minHeight = 46.dp)
+                        .defaultMinSize(minHeight = 44.dp)
                         .clip(RoundedCornerShape(14.dp))
-                        .background(DanywhereColors.Surface.copy(alpha = 0.90f))
-                        .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(14.dp))
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                        .background(DanywhereColors.Surface.copy(alpha = 0.94f))
+                        .border(
+                            1.dp,
+                            if (incognitoMode) DanywhereColors.AuroraViolet.copy(alpha = 0.45f)
+                            else Color.White.copy(alpha = 0.12f),
+                            RoundedCornerShape(14.dp),
+                        )
+                        .padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Search,
+                        imageVector = if (incognitoMode) Icons.Rounded.Shield else Icons.Rounded.Search,
                         contentDescription = null,
-                        tint = DanywhereColors.OnSurfaceMuted,
+                        tint = if (incognitoMode) DanywhereColors.AuroraViolet else DanywhereColors.OnSurfaceMuted,
                         modifier = Modifier.size(18.dp),
                     )
                     Box(modifier = Modifier.weight(1f)) {
                         if (addressText.isEmpty()) {
                             Text(
-                                text = "Ketik alamat web atau tempel link...",
+                                text = "Cari atau tempel URL...",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = DanywhereColors.OnSurfaceMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                         BasicTextField(
@@ -233,7 +310,30 @@ fun BrowserScreen(
                                 imageVector = Icons.Rounded.Close,
                                 contentDescription = "Hapus URL",
                                 tint = DanywhereColors.OnSurfaceMuted,
-                                modifier = Modifier.size(16.dp),
+                                modifier = Modifier.size(15.dp),
+                            )
+                        }
+                    }
+                    if (currentLoadedUrl != null) {
+                        Box(
+                            modifier = Modifier
+                                .size(30.dp)
+                                .clip(CircleShape)
+                                .clickable {
+                                    if (loadProgress in 1..99) {
+                                        webViewRef?.stopLoading()
+                                        loadProgress = 0
+                                    } else {
+                                        webViewRef?.reload()
+                                    }
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = if (loadProgress in 1..99) Icons.Rounded.Close else Icons.Rounded.Refresh,
+                                contentDescription = if (loadProgress in 1..99) "Berhenti" else "Muat ulang",
+                                tint = DanywhereColors.OnSurface,
+                                modifier = Modifier.size(17.dp),
                             )
                         }
                     }
@@ -244,110 +344,160 @@ fun BrowserScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        BrowserIconBtn(Icons.Rounded.ArrowBack, "Kembali", canGoBack) {
-                            webViewRef?.let { wv ->
-                                if (wv.canGoBack()) {
-                                    wv.goBack()
-                                }
-                                canGoBack = wv.canGoBack()
+                    val backEnabled = canGoBack || currentLoadedUrl != null
+                    val forwardEnabled = canGoForward || (currentLoadedUrl == null && homeForwardUrl != null)
+                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+                        BrowserIconBtn(Icons.Rounded.ArrowBack, "Kembali", backEnabled) {
+                            val wv = webViewRef
+                            if (wv != null && wv.canGoBack()) {
+                                wv.goBack()
+                                canGoBack = true
+                                canGoForward = wv.canGoForward()
+                            } else if (currentLoadedUrl != null) {
+                                returnToHomeState()
+                            }
+                        }
+                        BrowserIconBtn(Icons.Rounded.ArrowForward, "Maju", forwardEnabled) {
+                            val wv = webViewRef
+                            if (currentLoadedUrl == null && homeForwardUrl != null) {
+                                val next = homeForwardUrl!!
+                                homeForwardUrl = null
+                                navigate(next, clearForwardHome = false)
+                            } else if (wv != null && wv.canGoForward()) {
+                                wv.goForward()
+                                canGoBack = true
                                 canGoForward = wv.canGoForward()
                             }
                         }
-                        BrowserIconBtn(Icons.Rounded.ArrowForward, "Maju", canGoForward) {
-                            webViewRef?.let { wv ->
-                                if (wv.canGoForward()) {
-                                    wv.goForward()
-                                }
-                                canGoBack = wv.canGoBack()
-                                canGoForward = wv.canGoForward()
-                            }
+                        BrowserIconBtn(Icons.Rounded.Home, "Beranda", currentLoadedUrl != null) {
+                            returnToHomeState()
                         }
-                        BrowserIconBtn(Icons.Rounded.Refresh, "Muat ulang", currentLoadedUrl != null) {
-                            webViewRef?.reload()
-                        }
-                        BrowserIconBtn(Icons.Rounded.LocalFireDepartment, "Burn tab & cache", currentLoadedUrl != null || detectedStreams.isNotEmpty()) {
+                        BrowserIconBtn(
+                            Icons.Rounded.LocalFireDepartment,
+                            "Burn tab & cache",
+                            currentLoadedUrl != null || detectedStreams.isNotEmpty(),
+                        ) {
                             resetBrowserTab(clearStorageAndCache = true)
                             onBurnData()
                         }
                     }
 
                     Row(
-                        modifier = Modifier
-                            .defaultMinSize(minHeight = 40.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(DanywhereColors.Surface.copy(alpha = 0.85f))
-                            .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(12.dp))
-                            .clickable(onClick = onOpenManualInput)
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
                         if (incognitoMode) {
                             Text(
                                 text = "Incognito",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = DanywhereColors.AuroraViolet,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(DanywhereColors.AuroraViolet.copy(alpha = 0.14f))
+                                    .padding(horizontal = 8.dp, vertical = 4.dp),
                             )
                         }
-                        Icon(
-                            imageVector = Icons.Rounded.Terminal,
-                            contentDescription = null,
-                            tint = DanywhereColors.AuroraCyan,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Text(
-                            text = "Input manual",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = DanywhereColors.AuroraCyan,
-                        )
+                        Row(
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 34.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(DanywhereColors.Surface.copy(alpha = 0.90f))
+                                .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(10.dp))
+                                .clickable(onClick = onOpenManualInput)
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Terminal,
+                                contentDescription = null,
+                                tint = DanywhereColors.AuroraCyan,
+                                modifier = Modifier.size(15.dp),
+                            )
+                            Text(
+                                text = "cURL / M3U8",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = DanywhereColors.AuroraCyan,
+                            )
+                        }
                     }
                 }
             }
 
+            if (loadProgress in 1..99) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(2.dp)
+                        .background(Color.White.copy(alpha = 0.06f)),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(loadProgress / 100f)
+                            .height(2.dp)
+                            .background(DanywhereColors.AuroraCyan),
+                    )
+                }
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(Color.White.copy(alpha = 0.08f)),
+                )
+            }
+
             if (currentLoadedUrl == null) {
-                // Browser Empty State matching browser_kosong mockup
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(start = 20.dp, end = 20.dp, bottom = 120.dp),
+                        .navigationBarsPadding()
+                        .padding(start = 24.dp, end = 24.dp, bottom = 108.dp),
                     verticalArrangement = Arrangement.Center,
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    FlatPanel(
-                        modifier = Modifier.size(64.dp),
-                        shape = RoundedCornerShape(18.dp),
-                        borderColor = Color.White.copy(alpha = 0.14f),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.TravelExplore,
-                            contentDescription = null,
-                            tint = DanywhereColors.AuroraCyan,
-                            modifier = Modifier
-                                .align(Alignment.Center)
-                                .size(30.dp),
-                        )
-                    }
                     Text(
-                        text = "Buka situs atau login di sini",
+                        text = if (incognitoMode) "Mode Incognito" else "Browser",
                         style = MaterialTheme.typography.headlineMedium,
                         color = DanywhereColors.OnBackground,
                         textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(top = 16.dp),
                     )
                     Text(
-                        text = "Pakai browser ini buat ambil video yang butuh login atau deteksi stream otomatis.",
+                        text = "Buka situs untuk login atau putar video agar terdeteksi otomatis.",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = DanywhereColors.OnSurface.copy(alpha = 0.8f),
+                        color = DanywhereColors.OnSurfaceMuted,
                         textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(top = 8.dp, bottom = 20.dp),
+                        modifier = Modifier.padding(top = 6.dp, bottom = 22.dp),
                     )
 
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        StepHint("1", DanywhereColors.AuroraViolet, "Ketik alamat web di atas lalu login ke akunmu kalau kontennya private.")
-                        StepHint("2", DanywhereColors.AuroraCyan, "Putar videonya sebentar sampai muncul pill Video terdeteksi di bawah.")
-                        StepHint("3", DanywhereColors.AuroraEmerald, "Punya link M3U8 atau cURL? Ketuk Input manual di pojok kanan atas.")
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    ) {
+                        QuickShortcuts.forEach { (label, url) ->
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = DanywhereColors.OnSurface,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(DanywhereColors.Surface.copy(alpha = 0.88f))
+                                    .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(12.dp))
+                                    .clickable { navigate(url) }
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                            )
+                        }
                     }
+
+                    Text(
+                        text = "Punya link M3U8 atau cURL? Ketuk tombol cURL / M3U8 di atas.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = DanywhereColors.OnSurfaceMuted,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(top = 20.dp),
+                    )
                 }
             } else {
                 AndroidView(
@@ -394,7 +544,12 @@ fun BrowserScreen(
                                 )
                             }
 
-                            webChromeClient = WebChromeClient()
+                            webChromeClient = object : WebChromeClient() {
+                                override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                                    super.onProgressChanged(view, newProgress)
+                                    loadProgress = newProgress.coerceIn(0, 100)
+                                }
+                            }
                             webViewClient = object : WebViewClient() {
                                 override fun shouldInterceptRequest(
                                     view: WebView?,
@@ -418,35 +573,48 @@ fun BrowserScreen(
 
                                 override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
                                     super.doUpdateVisitedHistory(view, url, isReload)
-                                    if (!url.isNullOrBlank() && url != "about:blank") {
+                                    if (url == "about:blank") {
+                                        currentUrlRef.set(null)
+                                        addressText = ""
+                                        currentLoadedUrl = null
+                                    } else if (!url.isNullOrBlank()) {
                                         currentUrlRef.set(url)
                                         addressText = url
                                         currentLoadedUrl = url
                                     }
-                                    canGoBack = view?.canGoBack() == true
-                                    canGoForward = view?.canGoForward() == true
+                                    canGoBack = view?.canGoBack() == true || currentLoadedUrl != null
+                                    canGoForward = view?.canGoForward() == true || (currentLoadedUrl == null && homeForwardUrl != null)
                                 }
 
                                 override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                                     super.onPageStarted(view, url, favicon)
-                                    if (!url.isNullOrBlank() && url != "about:blank") {
+                                    if (url == "about:blank") {
+                                        currentUrlRef.set(null)
+                                        addressText = ""
+                                        currentLoadedUrl = null
+                                    } else if (!url.isNullOrBlank()) {
                                         currentUrlRef.set(url)
                                         addressText = url
                                         currentLoadedUrl = url
                                     }
-                                    canGoBack = view?.canGoBack() == true
-                                    canGoForward = view?.canGoForward() == true
+                                    canGoBack = view?.canGoBack() == true || currentLoadedUrl != null
+                                    canGoForward = view?.canGoForward() == true || (currentLoadedUrl == null && homeForwardUrl != null)
                                 }
 
                                 override fun onPageFinished(view: WebView?, url: String?) {
                                     super.onPageFinished(view, url)
-                                    if (!url.isNullOrBlank() && url != "about:blank") {
+                                    if (url == "about:blank") {
+                                        currentUrlRef.set(null)
+                                        addressText = ""
+                                        currentLoadedUrl = null
+                                    } else if (!url.isNullOrBlank()) {
                                         currentUrlRef.set(url)
                                         addressText = url
                                         currentLoadedUrl = url
                                     }
-                                    canGoBack = view?.canGoBack() == true
-                                    canGoForward = view?.canGoForward() == true
+                                    loadProgress = 100
+                                    canGoBack = view?.canGoBack() == true || currentLoadedUrl != null
+                                    canGoForward = view?.canGoForward() == true || (currentLoadedUrl == null && homeForwardUrl != null)
                                     runCatching { cm.flush() }
                                 }
                             }
@@ -462,22 +630,17 @@ fun BrowserScreen(
             Row(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = 104.dp)
-                    .defaultMinSize(minHeight = 48.dp)
+                    .navigationBarsPadding()
+                    .padding(bottom = 92.dp)
+                    .defaultMinSize(minHeight = 46.dp)
                     .clip(CircleShape)
-                    .background(DanywhereColors.SurfaceGlass.copy(alpha = 0.90f))
-                    .border(1.dp, DanywhereColors.AuroraCyan.copy(alpha = 0.50f), CircleShape)
+                    .background(DanywhereColors.SurfaceGlass.copy(alpha = 0.94f))
+                    .border(1.dp, DanywhereColors.AuroraCyan.copy(alpha = 0.45f), CircleShape)
                     .clickable(onClick = onOpenStreamsSheet)
-                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                    .padding(horizontal = 18.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(DanywhereColors.AuroraEmerald),
-                )
                 Icon(
                     imageVector = Icons.Rounded.DownloadForOffline,
                     contentDescription = null,
@@ -485,7 +648,7 @@ fun BrowserScreen(
                     modifier = Modifier.size(18.dp),
                 )
                 Text(
-                    text = "Video terdeteksi (${detectedStreams.size})",
+                    text = "${detectedStreams.size} video terdeteksi",
                     style = MaterialTheme.typography.labelLarge,
                     color = DanywhereColors.OnSurface,
                 )
@@ -509,45 +672,16 @@ private fun BrowserIconBtn(
 ) {
     Box(
         modifier = Modifier
-            .size(40.dp)
+            .size(38.dp)
             .clip(RoundedCornerShape(10.dp))
-            .background(DanywhereColors.Surface.copy(alpha = if (enabled) 0.85f else 0.45f))
-            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(10.dp))
             .clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Icon(
             imageVector = icon,
             contentDescription = label,
-            tint = if (enabled) DanywhereColors.OnSurface else DanywhereColors.OnSurfaceMuted,
-            modifier = Modifier.size(18.dp),
+            tint = if (enabled) DanywhereColors.OnSurface else DanywhereColors.OnSurfaceMuted.copy(alpha = 0.42f),
+            modifier = Modifier.size(19.dp),
         )
-    }
-}
-
-@Composable
-private fun StepHint(number: String, color: Color, text: String) {
-    FlatPanel(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(30.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(color.copy(alpha = 0.20f)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(text = number, style = MonoSmallStyle, color = color)
-            }
-            Text(text = text, style = MaterialTheme.typography.bodySmall, color = DanywhereColors.OnSurface)
-        }
     }
 }

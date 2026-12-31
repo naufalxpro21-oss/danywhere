@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -74,6 +75,12 @@ fun SettingsScreen(
     onCheckYtDlpVersion: () -> Unit,
     onCheckYtDlpUpdate: () -> Unit,
     onOpenBackgroundSetup: () -> Unit,
+    appUpdateMessage: String? = null,
+    appUpdateProgressPercent: Int? = null,
+    isCheckingAppUpdate: Boolean = false,
+    isDownloadingAppUpdate: Boolean = false,
+    onCheckAppUpdate: () -> Unit = {},
+    onPickDefaultFolder: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var urlDraft by remember(serverUrl) { mutableStateOf(serverUrl) }
@@ -401,21 +408,89 @@ fun SettingsScreen(
                     shape = RoundedCornerShape(20.dp),
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(onClick = onPickDefaultFolder)
+                                .padding(16.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(
+                                    text = "Folder download default",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = DanywhereColors.OnSurface,
+                                )
+                                Text(
+                                    text = downloadFolder,
+                                    style = MonoSmallStyle,
+                                    color = DanywhereColors.OnSurfaceMuted,
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.Rounded.ChevronRight,
+                                contentDescription = null,
+                                tint = DanywhereColors.OnSurfaceMuted,
+                            )
+                        }
+
+                        HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            Text(
-                                text = "Folder download",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = DanywhereColors.OnSurface,
-                            )
-                            Text(
-                                text = downloadFolder,
-                                style = MonoSmallStyle,
-                                color = DanywhereColors.OnSurfaceMuted,
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    text = "Update aplikasi",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = DanywhereColors.OnSurface,
+                                )
+                                Text(
+                                    text = "Versi terpasang: $appVersionLabel",
+                                    style = MonoSmallStyle,
+                                    color = DanywhereColors.OnSurfaceMuted,
+                                )
+                                if (!appUpdateMessage.isNullOrBlank()) {
+                                    Text(
+                                        text = appUpdateMessage,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = DanywhereColors.AuroraCyan,
+                                    )
+                                }
+                            }
+                            if (appUpdateProgressPercent != null) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(6.dp)
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(DanywhereColors.SurfaceContainer),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth(appUpdateProgressPercent.coerceIn(0, 100) / 100f)
+                                            .height(6.dp)
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .background(DanywhereColors.AuroraCyan),
+                                    )
+                                }
+                            }
+                            SettingsPillButton(
+                                label = when {
+                                    isDownloadingAppUpdate -> "Mengunduh..."
+                                    isCheckingAppUpdate -> "Mengecek..."
+                                    else -> "Cek update aplikasi"
+                                },
+                                enabled = !isCheckingAppUpdate && !isDownloadingAppUpdate,
+                                accent = true,
+                                onClick = onCheckAppUpdate,
                             )
                         }
 

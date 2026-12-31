@@ -2,6 +2,7 @@ package dev.computindo.danywhere.data.cookies
 
 import android.content.Context
 import android.webkit.CookieManager
+import android.webkit.WebSettings
 import dev.computindo.danywhere.download.Platform
 import java.io.File
 import java.util.UUID
@@ -29,13 +30,27 @@ data class NetscapeCookieEntry(
 
 object CookieExporter {
     const val NETSCAPE_HEADER = "# Netscape HTTP Cookie File\n# Generated temporarily for on-device download\n"
+    private const val TEMP_COOKIE_DIR = "ytdlp_cookies"
+    private const val FALLBACK_MOBILE_UA =
+        "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+
+    val CORE_INSTAGRAM_COOKIES: Set<String> = setOf(
+        "sessionid",
+        "csrftoken",
+        "ds_user_id",
+        "rur",
+        "mid",
+        "ig_did",
+        "ig_nrcb",
+        "datr",
+    )
 
     fun domainsForPlatform(platform: Platform): List<String> = when (platform) {
         Platform.TIKTOK -> listOf("tiktok.com", "www.tiktok.com")
-        Platform.INSTAGRAM -> listOf("instagram.com", "www.instagram.com", "i.instagram.com")
-        Platform.FACEBOOK -> listOf("facebook.com", "www.facebook.com", "m.facebook.com", "web.facebook.com")
-        Platform.THREADS -> listOf("threads.net", "www.threads.net", "threads.com", "www.threads.com", "instagram.com", "www.instagram.com")
-        Platform.X -> listOf("x.com", "twitter.com")
+        Platform.INSTAGRAM -> listOf("i.instagram.com", "instagram.com", "www.instagram.com")
+        Platform.FACEBOOK -> listOf("facebook.com", "m.facebook.com", "web.facebook.com", "www.facebook.com")
+        Platform.THREADS -> listOf("instagram.com", "www.instagram.com", "threads.net", "www.threads.net", "threads.com", "www.threads.com")
+        Platform.X -> listOf("twitter.com", "x.com")
         Platform.YOUTUBE -> listOf("youtube.com", "www.youtube.com")
         Platform.PINTEREST -> listOf("pinterest.com", "www.pinterest.com")
         Platform.WEB -> emptyList()
@@ -52,6 +67,32 @@ object CookieExporter {
         Platform.WEB -> "https://www.google.com/"
     }
 
+    fun defaultUserAgent(context: Context): String =
+        runCatching { WebSettings.getDefaultUserAgent(context.applicationContext) }
+            .getOrNull()
+            ?.takeIf { it.isNotBlank() }
+            ?: FALLBACK_MOBILE_UA
+
+    fun mergeCookieHeaders(
+        headersByDomain: List<Pair<String, String?>>,
+        allowedNames: Set<String>? = null,
+    ): String? {
+        val merged = linkedMapOf<String, String>()
+        headersByDomain.forEach { (_, raw) ->
+            if (raw.isNullOrBlank() || '\r' in raw || '\n' in raw) return@forEach
+            raw.split(";").forEach { part ->
+                val idx = part.indexOf('=')
+                if (idx <= 0) return@forEach
+                val name = part.substring(0, idx).trim()
+                val value = part.substring(idx + 1).trim()
+                if (name.isBlank() || value.isBlank()) return@forEach
+                if (allowedNames != null && name.lowercase() !in allowedNames) return@forEach
+                merged[name] = value
+            }
+        }
+        return if (merged.isEmpty()) null else merged.entries.joinToString("; ") { "${it.key}=${it.value}" }
+    }
+
     /**
      * Converts a raw Cookie header string ("a=1; b=2") into Netscape cookie lines
      * strictly scoped to the target domain.
@@ -60,10 +101,16 @@ object CookieExporter {
         domain: String,
         cookieHeader: String?,
         expiryEpochSec: Long = (System.currentTimeMillis() / 1000L) + 86_400L * 30L,
+        allowedNames: Set<String>? = null,
     ): List<NetscapeCookieEntry> {
-        if (cookieHeader.isNullOrBlank()) return emptyList()
-        val cleanDomain = domain.trim().lowercase().removePrefix("www.").removePrefix(".")
-        if (cleanDomain.isBlank()) return emptyList()
+        if (cookieHeader.isNullOrBlank() || '\r' in cookieHeader || '\n' in cookieHeader) return emptyList()
+        val rawDomain = domain.trim().lowercase().removePrefix("www.").removePrefix(".")
+        if (rawDomain.isBlank()) return emptyList()
+        val cleanDomain = if (rawDomain.endsWith(".instagram.com") || rawDomain == "instagram.com") {
+            "instagram.com"
+        } else {
+            rawDomain
+        }
         val netscapeDomain = ".$cleanDomain"
 
         return cookieHeader.split(";")
@@ -74,7 +121,9 @@ object CookieExporter {
                 if (idx <= 0) return@mapNotNull null
                 val name = part.substring(0, idx).trim()
                 val value = part.substring(idx + 1).trim()
-                if (name.isBlank() || name.contains("\t") || value.contains("\t")) return@mapNotNull null
+                if (name.isBlank() || value.isBlank()) return@mapNotNull null
+                if (allowedNames != null && name.lowercase() !in allowedNames) return@mapNotNull null
+                if ((name + value).any { it.isWhitespace() || it.isISOControl() }) return@mapNotNull null
                 NetscapeCookieEntry(
                     domain = netscapeDomain,
                     includeSubdomains = true,
@@ -122,16 +171,21 @@ object CookieExporter {
 
     fun hasSessionCookieInHeader(platform: Platform, cookieHeader: String): Boolean {
         if (cookieHeader.isBlank()) return false
-        val names = cookieHeader.split(";")
-            .map { it.substringBefore("=").trim().lowercase() }
-            .toSet()
+        val map = cookieHeader.split(";")
+            .mapNotNull { part ->
+                val idx = part.indexOf('=')
+                if (idx <= 0) null
+                else part.substring(0, idx).trim().lowercase() to part.substring(idx + 1).trim()
+            }
+            .filter { it.second.isNotEmpty() }
+            .toMap()
         return when (platform) {
-            Platform.INSTAGRAM, Platform.THREADS -> "sessionid" in names
-            Platform.TIKTOK -> "sessionid" in names || "sessionid_ss" in names
-            Platform.FACEBOOK -> "c_user" in names && "xs" in names
-            Platform.X -> "auth_token" in names
-            Platform.YOUTUBE -> "sapisid" in names || "sid" in names
-            Platform.PINTEREST -> "_pinterest_sess" in names
+            Platform.INSTAGRAM, Platform.THREADS -> !map["sessionid"].isNullOrBlank()
+            Platform.TIKTOK -> !map["sessionid"].isNullOrBlank() || !map["sessionid_ss"].isNullOrBlank()
+            Platform.FACEBOOK -> !map["c_user"].isNullOrBlank() && !map["xs"].isNullOrBlank()
+            Platform.X -> !map["auth_token"].isNullOrBlank()
+            Platform.YOUTUBE -> !map["sapisid"].isNullOrBlank() || !map["sid"].isNullOrBlank()
+            Platform.PINTEREST -> !map["_pinterest_sess"].isNullOrBlank()
             Platform.WEB -> false
         }
     }
@@ -159,44 +213,41 @@ object CookieExporter {
         val domains = domainsForPlatform(platform)
         if (domains.isEmpty()) return null
         val cm = runCatching { CookieManager.getInstance() }.getOrNull() ?: return null
-        val merged = linkedMapOf<String, String>()
-        domains.forEach { domain ->
-            val raw = cm.getCookie("https://$domain") ?: return@forEach
-            raw.split(";").forEach { part ->
-                val idx = part.indexOf('=')
-                if (idx > 0) {
-                    val name = part.substring(0, idx).trim()
-                    val value = part.substring(idx + 1).trim()
-                    if (name.isNotBlank()) merged[name] = value
-                }
-            }
+        val pairs = domains.map { domain -> domain to cm.getCookie("https://$domain") }
+        val allow = if (platform == Platform.INSTAGRAM) CORE_INSTAGRAM_COOKIES else null
+        return mergeCookieHeaders(pairs, allowedNames = allow)
+    }
+
+    fun sweepTempCookies(context: Context) {
+        runCatching {
+            File(context.noBackupFilesDir, TEMP_COOKIE_DIR).deleteRecursively()
+            File(context.cacheDir, "tmp_cookies").deleteRecursively()
         }
-        return if (merged.isEmpty()) null else merged.entries.joinToString("; ") { "${it.key}=${it.value}" }
     }
 
     /**
-     * Writes a scoped temporary Netscape cookies.txt for [platform].
+     * Writes a scoped temporary Netscape cookies.txt for [platform] into no-backup storage.
      * Caller MUST delete the returned file in a `finally` block.
      */
     fun exportTempFileForPlatform(context: Context, platform: Platform): File? {
         val domains = domainsForPlatform(platform)
         if (domains.isEmpty()) return null
         val cm = runCatching { CookieManager.getInstance() }.getOrNull() ?: return null
-        val entries = mutableListOf<NetscapeCookieEntry>()
-        val seen = mutableSetOf<String>()
+        runCatching { cm.flush() }
+
+        val allow = if (platform == Platform.INSTAGRAM) CORE_INSTAGRAM_COOKIES else null
+        val expiry = if (platform == Platform.INSTAGRAM) 0L else (System.currentTimeMillis() / 1000L) + 86_400L * 30L
+        val entriesByKey = linkedMapOf<String, NetscapeCookieEntry>()
         domains.forEach { domain ->
             val raw = cm.getCookie("https://$domain")
-            parseCookieHeader(domain, raw).forEach { entry ->
-                val key = "${entry.domain}|${entry.name}"
-                if (seen.add(key)) {
-                    entries.add(entry)
-                }
+            parseCookieHeader(domain, raw, expiryEpochSec = expiry, allowedNames = allow).forEach { entry ->
+                entriesByKey["${entry.domain}|${entry.name}"] = entry
             }
         }
-        val content = formatNetscapeFile(entries, domains)
+        val content = formatNetscapeFile(entriesByKey.values.toList(), domains)
         if (content.isBlank()) return null
 
-        val dir = File(context.cacheDir, "tmp_cookies").apply { mkdirs() }
+        val dir = File(context.noBackupFilesDir, TEMP_COOKIE_DIR).apply { mkdirs() }
         val file = File(dir, "c_${UUID.randomUUID()}.txt")
         file.writeText(content, Charsets.UTF_8)
         return file

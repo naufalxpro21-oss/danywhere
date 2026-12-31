@@ -21,10 +21,18 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -44,6 +52,52 @@ fun LoginWebViewScreen(
     modifier: Modifier = Modifier,
 ) {
     val startUrl = CookieExporter.loginUrlForPlatform(platform)
+    var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    var sessionDetected by remember(platform) {
+        mutableStateOf(CookieExporter.hasSessionCookie(platform))
+    }
+    var showIncompleteDialog by remember { mutableStateOf(false) }
+
+    DisposableEffect(platform) {
+        onDispose {
+            runCatching { CookieManager.getInstance().flush() }
+            webViewRef?.let { wv ->
+                runCatching {
+                    wv.stopLoading()
+                    wv.destroy()
+                }
+            }
+            webViewRef = null
+        }
+    }
+
+    if (showIncompleteDialog) {
+        AlertDialog(
+            onDismissRequest = { showIncompleteDialog = false },
+            title = { Text("Sesi login belum terdeteksi") },
+            text = {
+                Text(
+                    "Cookie login ${platform.displayName} belum lengkap. Selesaikan login (dan verifikasi 2FA kalau ada) dulu sebelum keluar.",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { showIncompleteDialog = false }) {
+                    Text("Lanjut login", color = DanywhereColors.AuroraCyan)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showIncompleteDialog = false
+                        runCatching { CookieManager.getInstance().flush() }
+                        onDone()
+                    },
+                ) {
+                    Text("Tetap keluar")
+                }
+            },
+        )
+    }
 
     Column(
         modifier = modifier
@@ -53,7 +107,7 @@ fun LoginWebViewScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(DanywhereColors.Surface.copy(alpha = 0.92f))
+                .background(DanywhereColors.Surface.copy(alpha = 0.94f))
                 .border(1.dp, Color.White.copy(alpha = 0.08f))
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -74,28 +128,55 @@ fun LoginWebViewScreen(
                 )
             }
 
-            Column(modifier = Modifier.weight(1f)) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     text = "Login ${platform.displayName}",
                     style = MaterialTheme.typography.titleMedium,
                     color = DanywhereColors.OnBackground,
                 )
-                Text(
-                    text = "Cookies hanya disimpan di HP ini.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = DanywhereColors.OnSurfaceMuted,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    if (sessionDetected) {
+                        Icon(
+                            imageVector = Icons.Rounded.CheckCircle,
+                            contentDescription = null,
+                            tint = DanywhereColors.AuroraEmerald,
+                            modifier = Modifier.size(13.dp),
+                        )
+                    }
+                    Text(
+                        text = if (sessionDetected) "Sesi terdeteksi — ketuk Selesai" else "Cookies hanya disimpan di HP ini.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (sessionDetected) DanywhereColors.AuroraEmerald else DanywhereColors.OnSurfaceMuted,
+                    )
+                }
             }
 
             Row(
                 modifier = Modifier
                     .defaultMinSize(minHeight = 40.dp)
                     .clip(RoundedCornerShape(12.dp))
-                    .background(DanywhereColors.AuroraEmerald.copy(alpha = 0.18f))
-                    .border(1.dp, DanywhereColors.AuroraEmerald.copy(alpha = 0.40f), RoundedCornerShape(12.dp))
+                    .background(
+                        if (sessionDetected) DanywhereColors.AuroraEmerald.copy(alpha = 0.22f)
+                        else Color.White.copy(alpha = 0.08f),
+                    )
+                    .border(
+                        1.dp,
+                        if (sessionDetected) DanywhereColors.AuroraEmerald.copy(alpha = 0.50f)
+                        else Color.White.copy(alpha = 0.14f),
+                        RoundedCornerShape(12.dp),
+                    )
                     .clickable {
                         runCatching { CookieManager.getInstance().flush() }
-                        onDone()
+                        val ready = CookieExporter.hasSessionCookie(platform)
+                        sessionDetected = ready
+                        if (ready || platform == Platform.WEB) {
+                            onDone()
+                        } else {
+                            showIncompleteDialog = true
+                        }
                     }
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -104,13 +185,13 @@ fun LoginWebViewScreen(
                 Icon(
                     imageVector = Icons.Rounded.Check,
                     contentDescription = null,
-                    tint = DanywhereColors.AuroraEmerald,
+                    tint = if (sessionDetected) DanywhereColors.AuroraEmerald else DanywhereColors.OnSurface,
                     modifier = Modifier.size(16.dp),
                 )
                 Text(
                     text = "Selesai",
                     style = MaterialTheme.typography.labelSmall,
-                    color = DanywhereColors.AuroraEmerald,
+                    color = if (sessionDetected) DanywhereColors.AuroraEmerald else DanywhereColors.OnSurface,
                 )
             }
         }
@@ -129,11 +210,19 @@ fun LoginWebViewScreen(
                     settings.databaseEnabled = true
                     webChromeClient = WebChromeClient()
                     webViewClient = object : WebViewClient() {
+                        override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
+                            super.doUpdateVisitedHistory(view, url, isReload)
+                            runCatching { cm.flush() }
+                            sessionDetected = CookieExporter.hasSessionCookie(platform)
+                        }
+
                         override fun onPageFinished(view: WebView?, url: String?) {
                             super.onPageFinished(view, url)
                             runCatching { cm.flush() }
+                            sessionDetected = CookieExporter.hasSessionCookie(platform)
                         }
                     }
+                    webViewRef = this
                     loadUrl(startUrl)
                 }
             },

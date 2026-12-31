@@ -65,6 +65,10 @@ private class FakeDownloadJobDao : DownloadJobDao {
         items.value = items.value - id
     }
 
+    override suspend fun deleteByIds(ids: List<String>) {
+        items.value = items.value - ids.toSet()
+    }
+
     override suspend fun deleteAll() {
         items.value = emptyMap()
     }
@@ -98,6 +102,10 @@ private class FakeTranscriptDao : TranscriptDao {
 
     override suspend fun deleteById(id: String) {
         items.value = items.value - id
+    }
+
+    override suspend fun deleteByIds(ids: List<String>) {
+        items.value = items.value - ids.toSet()
     }
 
     override suspend fun deleteAll() {
@@ -154,5 +162,20 @@ class RepositoryTest {
         assertEquals(1, repo.searchTranscripts("rapat").first().size)
         repo.deleteTranscript("tr-1")
         assertNull(repo.getTranscript("tr-1"))
+    }
+
+    @Test
+    fun batchDeletesSelectedJobsAndTranscripts() = runTest {
+        val repo = DanywhereRepository(FakeDownloadJobDao(), FakeTranscriptDao())
+        repo.saveDownloadJob(DownloadJobEntity("j1", "https://a", "A", "ig", "HD", "image/jpeg", status = JobStatus.DONE))
+        repo.saveDownloadJob(DownloadJobEntity("j2", "https://b", "B", "tt", "720p", "video/mp4", status = JobStatus.DONE))
+        repo.saveDownloadJob(DownloadJobEntity("j3", "https://c", "C", "yt", "1080p", "video/mp4", status = JobStatus.DONE))
+        repo.deleteDownloadJobs(setOf("j1", "j3"))
+        assertEquals(listOf("j2"), repo.observeDownloadJobs().first().map { it.id })
+
+        repo.saveTranscript(TranscriptEntity("t1", "s1", "A", "Satu", status = JobStatus.DONE))
+        repo.saveTranscript(TranscriptEntity("t2", "s2", "B", "Dua", status = JobStatus.DONE))
+        repo.deleteTranscripts(setOf("t1"))
+        assertEquals(listOf("t2"), repo.observeTranscripts().first().map { it.id })
     }
 }

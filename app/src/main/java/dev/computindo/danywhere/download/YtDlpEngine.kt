@@ -50,14 +50,21 @@ class YtDlpEngine(private val context: Context) {
         }
     }
 
-    suspend fun fetchMetadata(parsed: ParsedLink, cookieFile: File? = null): MediaMetadata {
+    suspend fun fetchMetadata(
+        parsed: ParsedLink,
+        cookieFile: File? = null,
+        userAgent: String? = null,
+    ): MediaMetadata {
         ensureInitialized()
         return withContext(Dispatchers.IO) {
             val hasCookies = cookieFile != null && cookieFile.exists() && cookieFile.length() > 0L
             val request = YoutubeDLRequest(parsed.url).apply {
                 addOption("--no-warnings")
-                if (!isInstagramHighlightUrl(parsed.url)) {
+                if (!isInstagramHighlightUrl(parsed.url) && !isInstagramStoryUrl(parsed.url)) {
                     addOption("--no-playlist")
+                }
+                if (!userAgent.isNullOrBlank()) {
+                    addOption("--user-agent", userAgent)
                 }
                 if (hasCookies) {
                     addOption("--cookies", cookieFile!!.absolutePath)
@@ -112,6 +119,7 @@ class YtDlpEngine(private val context: Context) {
         option: DownloadFormatOption,
         workDir: File,
         cookieFile: File? = null,
+        userAgent: String? = null,
         onProgress: (percent: Int, etaSec: Long) -> Unit,
     ): File {
         ensureInitialized()
@@ -121,8 +129,11 @@ class YtDlpEngine(private val context: Context) {
             val hasCookies = cookieFile != null && cookieFile.exists() && cookieFile.length() > 0L
             val request = YoutubeDLRequest(sourceUrl).apply {
                 addOption("--no-warnings")
-                if (!isInstagramHighlightUrl(sourceUrl)) {
+                if (!isInstagramHighlightUrl(sourceUrl) && !isInstagramStoryUrl(sourceUrl)) {
                     addOption("--no-playlist")
+                }
+                if (!userAgent.isNullOrBlank()) {
+                    addOption("--user-agent", userAgent)
                 }
                 if (hasCookies) {
                     addOption("--cookies", cookieFile!!.absolutePath)
@@ -233,6 +244,11 @@ class YtDlpEngine(private val context: Context) {
         fun isInstagramHighlightUrl(url: String): Boolean {
             val low = url.lowercase()
             return low.contains("instagram.com/stories/highlights/")
+        }
+
+        fun isInstagramStoryUrl(url: String): Boolean {
+            val low = url.lowercase()
+            return low.contains("instagram.com/stories/")
         }
 
         fun isPhotoOnlyMessage(raw: String?): Boolean {

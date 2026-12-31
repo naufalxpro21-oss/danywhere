@@ -3,8 +3,10 @@ package dev.computindo.danywhere
 import dev.computindo.danywhere.download.LinkParser
 import dev.computindo.danywhere.download.Platform
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LinkParserTest {
@@ -58,5 +60,27 @@ class LinkParserTest {
         assertNotNull(parsed)
         assertEquals(Platform.FACEBOOK, parsed!!.platform)
         assertEquals("https://www.facebook.com/stories/12345", parsed.url)
+    }
+
+    @Test
+    fun routesSocialLinksToHomeAndRandomWebLinksToBrowser() {
+        val web = LinkParser.parse("https://videey.mom/d/psxfsmwk6t3")
+        assertNotNull(web)
+        assertEquals(Platform.WEB, web!!.platform)
+        assertTrue(LinkParser.shouldOpenInBrowser(web.platform))
+        assertFalse(LinkParser.isSocialPlatform(web.platform))
+
+        listOf(
+            Platform.INSTAGRAM,
+            Platform.TIKTOK,
+            Platform.YOUTUBE,
+            Platform.FACEBOOK,
+            Platform.X,
+            Platform.THREADS,
+            Platform.PINTEREST,
+        ).forEach { platform ->
+            assertTrue(LinkParser.isSocialPlatform(platform))
+            assertFalse(LinkParser.shouldOpenInBrowser(platform))
+        }
     }
 }

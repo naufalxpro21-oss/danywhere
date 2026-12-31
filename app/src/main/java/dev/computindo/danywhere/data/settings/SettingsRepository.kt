@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import dev.computindo.danywhere.download.SaveDestination
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -17,6 +18,7 @@ data class AppSettings(
     val apiKeyCiphertext: String = "",
     val apiKeyIv: String = "",
     val downloadFolder: String = "Download/Danywhere",
+    val downloadTreeUri: String = "",
     val autostartConfirmed: Boolean = false,
     val recentsLockedConfirmed: Boolean = false,
     val onboardingCompleted: Boolean = false,
@@ -30,6 +32,7 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
             apiKeyCiphertext = prefs[KEY_API_KEY_CT].orEmpty(),
             apiKeyIv = prefs[KEY_API_KEY_IV].orEmpty(),
             downloadFolder = prefs[KEY_DOWNLOAD_FOLDER] ?: DEFAULT_DOWNLOAD_FOLDER,
+            downloadTreeUri = prefs[KEY_DOWNLOAD_TREE_URI].orEmpty(),
             autostartConfirmed = prefs[KEY_AUTOSTART_CONFIRMED] ?: false,
             recentsLockedConfirmed = prefs[KEY_RECENTS_LOCKED_CONFIRMED] ?: false,
             onboardingCompleted = prefs[KEY_ONBOARDING_COMPLETED] ?: false,
@@ -57,7 +60,18 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
 
     suspend fun setDownloadFolder(folder: String) {
         dataStore.edit {
-            it[KEY_DOWNLOAD_FOLDER] = folder.trim().ifBlank { DEFAULT_DOWNLOAD_FOLDER }
+            it[KEY_DOWNLOAD_FOLDER] = SaveDestination.normalizeSubfolder(folder)
+            it.remove(KEY_DOWNLOAD_TREE_URI)
+        }
+    }
+
+    suspend fun setDownloadTreeUri(treeUri: String?) {
+        dataStore.edit {
+            if (treeUri.isNullOrBlank()) {
+                it.remove(KEY_DOWNLOAD_TREE_URI)
+            } else {
+                it[KEY_DOWNLOAD_TREE_URI] = treeUri.trim()
+            }
         }
     }
 
@@ -83,6 +97,7 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
         private val KEY_API_KEY_CT = stringPreferencesKey("api_key_ciphertext")
         private val KEY_API_KEY_IV = stringPreferencesKey("api_key_iv")
         private val KEY_DOWNLOAD_FOLDER = stringPreferencesKey("download_folder")
+        private val KEY_DOWNLOAD_TREE_URI = stringPreferencesKey("download_tree_uri")
         private val KEY_AUTOSTART_CONFIRMED = booleanPreferencesKey("autostart_confirmed")
         private val KEY_RECENTS_LOCKED_CONFIRMED = booleanPreferencesKey("recents_locked_confirmed")
         private val KEY_ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
