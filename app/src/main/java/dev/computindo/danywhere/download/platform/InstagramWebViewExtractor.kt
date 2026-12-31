@@ -257,7 +257,9 @@ object InstagramWebViewExtractor {
                 images.add(u)
             }
         }
-        if (images.isEmpty() && ogImage != null) {
+        val isStoryOrHighlight = sourceUrl.contains("instagram.com/stories/", ignoreCase = true) ||
+            sourceUrl.contains("instagram.com/s/", ignoreCase = true)
+        if (images.isEmpty() && ogImage != null && !isStoryOrHighlight) {
             images.add(ogImage)
         }
 
@@ -266,16 +268,10 @@ object InstagramWebViewExtractor {
             title = title.ifBlank { "Media Instagram" },
             imageUrls = images.toList(),
             videoUrl = videoUrl,
-            thumbnailUrl = ogImage ?: images.firstOrNull(),
+            thumbnailUrl = ogImage?.takeUnless { isStoryOrHighlight } ?: images.firstOrNull(),
         )
     }
 
-    private fun isStaticAsset(url: String): Boolean {
-        val low = url.lowercase()
-        return low.contains("static.cdninstagram.com") ||
-            low.contains("rsrc.php") ||
-            low.contains("instagram-logo") ||
-            low.contains("ig_glyph") ||
-            low.contains("profile_pic")
-    }
+    private fun isStaticAsset(url: String): Boolean =
+        InstagramApiClient.isProfilePicUrl(url)
 }

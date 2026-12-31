@@ -49,7 +49,13 @@ object LinkParser {
                 val highlightMatch = Regex("""^highlight:(\d+)$""").find(decoded.orEmpty())
                 if (highlightMatch != null) {
                     val highlightId = highlightMatch.groupValues[1]
-                    return "https://www.instagram.com/stories/highlights/$highlightId/"
+                    val storyMediaId = uri.rawQuery
+                        ?.split("&")
+                        ?.firstOrNull { it.startsWith("story_media_id=") }
+                        ?.substringAfter("=")
+                        ?.takeIf { it.isNotBlank() }
+                    val base = "https://www.instagram.com/stories/highlights/$highlightId/"
+                    return if (storyMediaId != null) "$base?story_media_id=$storyMediaId" else base
                 }
             }
         }

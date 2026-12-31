@@ -71,6 +71,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.layout.ContentScale
+import coil.compose.AsyncImage
 import dev.chrisbanes.haze.HazeState
 import dev.computindo.danywhere.R
 import dev.computindo.danywhere.sniffer.DetectedStream
@@ -651,6 +653,18 @@ fun BrowserScreen(
                                             currentUrlRef.set(url)
                                             addressText = url
                                             currentLoadedUrl = url
+                                            val pageTitle = view?.title?.trim()
+                                            view?.evaluateJavascript(
+                                                "(function(){var m=document.querySelector('meta[property=\"og:image\"]');var v=document.querySelector('video[poster]');return (m&&m.content)||(v&&v.poster)||'';})()",
+                                            ) { raw ->
+                                                val cleaned = raw?.trim()?.removeSurrounding("\"")
+                                                    ?.replace("\\u0026", "&")
+                                                    ?.replace("\\/", "/")
+                                                    ?.takeIf { it.startsWith("http") }
+                                                if (detector.updatePageMetadata(url, pageTitle, cleaned)) {
+                                                    view.post { onStreamsChanged() }
+                                                }
+                                            }
                                         }
                                         loadProgress = 100
                                         canGoBack = view?.canGoBack() == true || currentLoadedUrl != null
@@ -685,31 +699,62 @@ fun BrowserScreen(
         }
 
         if (detectedStreams.isNotEmpty()) {
+            val lead = detectedStreams.first()
             Row(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
-                    .padding(bottom = 92.dp)
-                    .defaultMinSize(minHeight = 46.dp)
+                    .padding(bottom = 92.dp, start = 20.dp, end = 20.dp)
+                    .defaultMinSize(minHeight = 48.dp)
                     .clip(CircleShape)
                     .background(DanywhereColors.SurfaceGlass.copy(alpha = 0.94f))
                     .border(1.dp, DanywhereColors.AuroraCyan.copy(alpha = 0.45f), CircleShape)
                     .clickable(onClick = onOpenStreamsSheet)
-                    .padding(horizontal = 18.dp, vertical = 10.dp),
+                    .padding(start = 8.dp, end = 14.dp, top = 6.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.DownloadForOffline,
-                    contentDescription = null,
-                    tint = DanywhereColors.AuroraCyan,
-                    modifier = Modifier.size(18.dp),
-                )
-                Text(
-                    text = "${detectedStreams.size} video terdeteksi",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = DanywhereColors.OnSurface,
-                )
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(DanywhereColors.SurfaceContainer),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (!lead.thumbnailUrl.isNullOrBlank()) {
+                        AsyncImage(
+                            model = lead.thumbnailUrl,
+                            contentDescription = lead.pageTitle ?: "Preview stream",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.DownloadForOffline,
+                            contentDescription = null,
+                            tint = DanywhereColors.AuroraCyan,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Text(
+                        text = "${detectedStreams.size} video terdeteksi",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = DanywhereColors.OnSurface,
+                        maxLines = 1,
+                    )
+                    val metaLine = lead.pageTitle?.takeIf { it.isNotBlank() }
+                        ?: lead.pageHost?.takeIf { it.isNotBlank() }
+                        ?: lead.host.ifBlank { lead.qualityHint }
+                    Text(
+                        text = metaLine,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = DanywhereColors.OnSurfaceMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 Icon(
                     imageVector = Icons.Rounded.ExpandLess,
                     contentDescription = null,

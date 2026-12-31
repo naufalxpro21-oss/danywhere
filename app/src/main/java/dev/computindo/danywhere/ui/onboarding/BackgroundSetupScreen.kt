@@ -1,6 +1,7 @@
 package dev.computindo.danywhere.ui.onboarding
 
 import android.Manifest
+import android.app.AppOpsManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -8,6 +9,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
+import android.os.Process
 import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -72,6 +74,36 @@ object BackgroundPermissionHelper {
             .onFailure { runCatching { context.startActivity(fallback) } }
     }
 
+    fun isXiaomiHyperOs(): Boolean {
+        val brand = Build.BRAND.orEmpty().lowercase()
+        val manufacturer = Build.MANUFACTURER.orEmpty().lowercase()
+        return brand.contains("xiaomi") || brand.contains("redmi") || brand.contains("poco") ||
+            manufacturer.contains("xiaomi") || manufacturer.contains("redmi") || manufacturer.contains("poco")
+    }
+
+    /**
+     * Best-effort HyperOS/MIUI Autostart query using hidden AppOps op 10008 (OP_AUTO_START).
+     * Returns true if allowed, false if denied/ignored, or null if the OS does not expose this query.
+     */
+    fun checkAutostartStatus(context: Context): Boolean? {
+        if (!isXiaomiHyperOs()) return null
+        return runCatching {
+            val ops = context.getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
+            val method = ops.javaClass.getMethod(
+                "checkOpNoThrow",
+                Int::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType,
+                String::class.java,
+            )
+            val mode = method.invoke(ops, 10008, Process.myUid(), context.packageName) as? Int
+            when (mode) {
+                AppOpsManager.MODE_ALLOWED -> true
+                AppOpsManager.MODE_IGNORED, AppOpsManager.MODE_ERRORED, 1, 2 -> false
+                else -> null
+            }
+        }.getOrNull()
+    }
+
     fun openAutostartOrAppInfo(context: Context) {
         val miuiIntent = Intent().apply {
             component = ComponentName(
@@ -106,6 +138,7 @@ fun BackgroundSetupScreen(
     onToggleAutostartConfirmed: () -> Unit,
     onToggleRecentsLocked: () -> Unit,
     onDone: () -> Unit,
+    autostartDetected: Boolean? = null,
     modifier: Modifier = Modifier,
 ) {
     LazyColumn(
@@ -172,15 +205,30 @@ fun BackgroundSetupScreen(
         }
 
         item {
-            SetupCheckboxCard(
-                icon = Icons.Rounded.RocketLaunch,
-                title = "Izinkan Autostart (HyperOS)",
-                subtitle = "Buka menu Autostart lalu nyalakan untuk Danywhere, habis itu centang di sini.",
-                checked = autostartConfirmed,
-                actionLabel = "Buka",
-                onAction = onOpenAutostart,
-                onToggleCheck = onToggleAutostartConfirmed,
-            )
+            if (autostartDetected != null) {
+                SetupStepCard(
+                    icon = Icons.Rounded.RocketLaunch,
+                    title = "Izinkan Autostart (HyperOS)",
+                    subtitle = if (autostartDetected) {
+                        "Terdeteksi aktif otomatis oleh sistem."
+                    } else {
+                        "Terdeteksi belum aktif. Buka menu Autostart lalu nyalakan untuk Danywhere."
+                    },
+                    done = autostartDetected,
+                    buttonLabel = if (autostartDetected) "Aktif" else "Buka",
+                    onAction = onOpenAutostart,
+                )
+            } else {
+                SetupCheckboxCard(
+                    icon = Icons.Rounded.RocketLaunch,
+                    title = "Izinkan Autostart (HyperOS)",
+                    subtitle = "Status tidak diekspos oleh OS — buka menu Autostart lalu konfirmasi manual di sini.",
+                    checked = autostartConfirmed,
+                    actionLabel = "Buka",
+                    onAction = onOpenAutostart,
+                    onToggleCheck = onToggleAutostartConfirmed,
+                )
+            }
         }
 
         item {

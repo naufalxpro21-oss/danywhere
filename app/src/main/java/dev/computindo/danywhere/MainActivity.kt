@@ -243,6 +243,7 @@ private fun DanywhereRoot(
     var showManualInputSheet by remember { mutableStateOf(false) }
     var isClearingCache by remember { mutableStateOf(false) }
     var cacheClearMessage by remember { mutableStateOf<String?>(null) }
+    var browserCacheBytes by remember { mutableStateOf<Long?>(null) }
     var browserBurnTrigger by remember { mutableIntStateOf(0) }
     var pendingBrowserUrl by remember { mutableStateOf<String?>(null) }
 
@@ -270,6 +271,37 @@ private fun DanywhereRoot(
     }
     var batteryUnrestricted by remember {
         mutableStateOf(BackgroundPermissionHelper.isIgnoringBatteryOptimizations(context))
+    }
+    var autostartDetected by remember {
+        mutableStateOf(BackgroundPermissionHelper.checkAutostartStatus(context))
+    }
+
+    LaunchedEffect(Unit) {
+        browserCacheBytes = BrowserCacheHelper.estimateCacheBytes(context)
+    }
+
+    fun performBrowserCacheClear(fromBurn: Boolean) {
+        scope.launch {
+            isClearingCache = true
+            cacheClearMessage = null
+            val freed = BrowserCacheHelper.clearBrowserCache(context, includeCookies = false)
+            app.streamDetector.clear()
+            detectedStreams = emptyList()
+            if (!fromBurn) {
+                browserBurnTrigger += 1
+            }
+            browserCacheBytes = BrowserCacheHelper.estimateCacheBytes(context)
+            val sizeText = FormatSelector.formatBytesHuman(freed) ?: "0 KB"
+            cacheClearMessage = if (fromBurn) {
+                "Dibakar dari Browser ($sizeText dibersihkan). Login akun tetap aman."
+            } else {
+                "Cache browser dibersihkan ($sizeText). Login akun tetap aman."
+            }
+            if (fromBurn) {
+                snackbarHostState.showSnackbar("Tab, cache & stream browser dibersihkan ($sizeText). Login akun tetap aman.")
+            }
+            isClearingCache = false
+        }
     }
 
     val connectedAccounts = remember(accountsRefreshTick) {
@@ -310,6 +342,10 @@ private fun DanywhereRoot(
             if (event == Lifecycle.Event.ON_RESUME) {
                 notificationGranted = BackgroundPermissionHelper.isNotificationGranted(context)
                 batteryUnrestricted = BackgroundPermissionHelper.isIgnoringBatteryOptimizations(context)
+                autostartDetected = BackgroundPermissionHelper.checkAutostartStatus(context)
+                scope.launch {
+                    browserCacheBytes = BrowserCacheHelper.estimateCacheBytes(context)
+                }
                 accountsRefreshTick += 1
             }
         }
@@ -409,7 +445,12 @@ private fun DanywhereRoot(
                 }
 
                 val meta = CookieExporter.withTempCookieFile(context, parsed.platform) { cookieFile ->
-                    app.ytDlpEngine.fetchMetadata(parsed, cookieFile = cookieFile, userAgent = igUserAgent)
+                    app.ytDlpEngine.fetchMetadata(
+                        parsed = parsed,
+                        cookieFile = cookieFile,
+                        userAgent = igUserAgent,
+                        cookieHeader = cookieHeader,
+                    )
                 }
                 pendingMetadata = meta
             } catch (e: LoginRequiredException) {
@@ -830,6 +871,7 @@ private fun DanywhereRoot(
                             batteryUnrestricted = batteryUnrestricted,
                             autostartConfirmed = settings.autostartConfirmed,
                             recentsLockedConfirmed = settings.recentsLockedConfirmed,
+                            autostartDetected = autostartDetected,
                             onRequestNotification = ::requestNotificationPermission,
                             onOpenBatterySettings = { BackgroundPermissionHelper.openBatterySettings(context) },
                             onOpenAutostart = { BackgroundPermissionHelper.openAutostartOrAppInfo(context) },
@@ -894,14 +936,7 @@ private fun DanywhereRoot(
                                 onStreamsChanged = { detectedStreams = app.streamDetector.listStreams() },
                                 onOpenStreamsSheet = { showStreamsSheet = true },
                                 onOpenManualInput = { showManualInputSheet = true },
-                                onBurnData = {
-                                    scope.launch {
-                                        BrowserCacheHelper.clearBrowserCache(context, includeCookies = false)
-                                        app.streamDetector.clear()
-                                        detectedStreams = emptyList()
-                                        snackbarHostState.showSnackbar("Tab, cache & stream browser dibersihkan. Login akun tetap aman.")
-                                    }
-                                },
+                                onBurnData = { performBrowserCacheClear(fromBurn = true) },
                                 hazeState = hazeState,
                                 modifier = if (selectedRoute == "browser") {
                                     Modifier.fillMaxSize()
@@ -993,19 +1028,7 @@ private fun DanywhereRoot(
                                         )
                                     }
                                 },
-                                onClearBrowserCache = {
-                                    scope.launch {
-                                        isClearingCache = true
-                                        cacheClearMessage = null
-                                        val freed = BrowserCacheHelper.clearBrowserCache(context, includeCookies = false)
-                                        app.streamDetector.clear()
-                                        detectedStreams = emptyList()
-                                        browserBurnTrigger += 1
-                                        val sizeText = FormatSelector.formatBytesHuman(freed) ?: "0 KB"
-                                        cacheClearMessage = "Cache browser dibersihkan ($sizeText). Login akun tetap aman."
-                                        isClearingCache = false
-                                    }
-                                },
+                                onClearBrowserCache = { performBrowserCacheClear(fromBurn = false) },
                                 onSaveServerConfig = { url, newApiKey ->
                                     scope.launch {
                                         app.settingsRepository.setServerUrl(url)
@@ -1100,6 +1123,7 @@ private fun DanywhereRoot(
                                     }
                                     folderPickerLauncher.launch(null)
                                 },
+                                browserCacheSizeLabel = browserCacheBytes?.let { FormatSelector.formatBytesHuman(it) ?: "0 KB" },
                             )
                         }
                     }
@@ -1244,8 +1268,9 @@ private fun DanywhereRoot(
                             streamUrl = stream.url,
                             headers = stream.headers,
                             isHls = stream.isHls,
-                            suggestedName = CurlParser.suggestName(stream.url),
+                            suggestedName = stream.pageTitle?.takeIf { it.isNotBlank() } ?: CurlParser.suggestName(stream.url),
                             platformLabel = if (stream.isHls) "HLS" else "MP4",
+                            thumbnailUrl = stream.thumbnailUrl,
                         )
                     },
                     onDismiss = { showStreamsSheet = false },
@@ -1302,6 +1327,31 @@ private fun DanywhereRoot(
                     .clickable { pendingSaveRequest = null },
                 contentAlignment = Alignment.BottomCenter,
             ) {
+                val previewThumb = when (req) {
+                    is PendingSaveRequest.YtDlp -> req.metadata.thumbnailUrl
+                    is PendingSaveRequest.Stream -> req.thumbnailUrl
+                    is PendingSaveRequest.Carousel -> req.items.firstOrNull()?.thumbnailUrl
+                }
+                val previewPlay = when (req) {
+                    is PendingSaveRequest.YtDlp -> req.metadata.previewUrl
+                    is PendingSaveRequest.Stream -> req.streamUrl
+                    is PendingSaveRequest.Carousel -> null
+                }
+                val previewHeaders = when (req) {
+                    is PendingSaveRequest.YtDlp -> req.metadata.previewHeaders
+                    is PendingSaveRequest.Stream -> req.headers
+                    is PendingSaveRequest.Carousel -> emptyMap()
+                }
+                val previewIsHls = when (req) {
+                    is PendingSaveRequest.YtDlp -> req.metadata.previewUrl?.contains(".m3u8", ignoreCase = true) == true
+                    is PendingSaveRequest.Stream -> req.isHls
+                    is PendingSaveRequest.Carousel -> false
+                }
+                val previewSubtitle = when (req) {
+                    is PendingSaveRequest.YtDlp -> "${req.metadata.platform.displayName} • ${req.option.label}"
+                    is PendingSaveRequest.Stream -> req.platformLabel
+                    is PendingSaveRequest.Carousel -> "${req.result.platform.displayName} • ${req.items.size} item"
+                }
                 SaveDestinationSheet(
                     titleLabel = req.titleLabel,
                     initialBaseName = req.initialBaseName,
@@ -1310,6 +1360,11 @@ private fun DanywhereRoot(
                     initialFolder = settings.downloadFolder,
                     initialTreeUri = settings.downloadTreeUri.takeIf { it.isNotBlank() },
                     hazeState = hazeState,
+                    previewThumbnailUrl = previewThumb,
+                    previewPlayUrl = previewPlay,
+                    previewHeaders = previewHeaders,
+                    previewIsHls = previewIsHls,
+                    previewSubtitle = previewSubtitle,
                     onPickSystemFolder = { onPicked ->
                         folderPickCallback = onPicked
                         folderPickerLauncher.launch(null)

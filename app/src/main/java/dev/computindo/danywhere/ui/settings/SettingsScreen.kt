@@ -81,6 +81,7 @@ fun SettingsScreen(
     isDownloadingAppUpdate: Boolean = false,
     onCheckAppUpdate: () -> Unit = {},
     onPickDefaultFolder: () -> Unit = {},
+    browserCacheSizeLabel: String? = null,
     modifier: Modifier = Modifier,
 ) {
     var urlDraft by remember(serverUrl) { mutableStateOf(serverUrl) }
@@ -371,7 +372,11 @@ fun SettingsScreen(
                                     color = DanywhereColors.OnSurface,
                                 )
                                 Text(
-                                    text = "Hapus file sampah cache & WebStorage. Login akun tetap aman.",
+                                    text = if (!browserCacheSizeLabel.isNullOrBlank()) {
+                                        "Ukuran cache saat ini: $browserCacheSizeLabel • Login akun tetap aman."
+                                    } else {
+                                        "Hapus file sampah cache & WebStorage. Login akun tetap aman."
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = DanywhereColors.OnSurfaceMuted,
                                 )

@@ -33,6 +33,7 @@ import dev.computindo.danywhere.sniffer.DetectedStream
 import dev.computindo.danywhere.ui.components.AuroraButton
 import dev.computindo.danywhere.ui.components.FlatPanel
 import dev.computindo.danywhere.ui.components.GlassSheet
+import dev.computindo.danywhere.ui.components.MediaPreviewPlayer
 import dev.computindo.danywhere.ui.theme.DanywhereColors
 import dev.computindo.danywhere.ui.theme.MonoSmallStyle
 
@@ -86,50 +87,24 @@ fun DetectedStreamsSheet(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 items(streams, key = { it.canonicalKey }) { stream ->
-                    FlatPanel(
+                    val badgeText = "${if (stream.isHls) "M3U8" else "MP4"} • ${stream.qualityHint}"
+                    Column(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
+                        MediaPreviewPlayer(
+                            title = stream.pageTitle?.takeIf { it.isNotBlank() } ?: stream.host.ifBlank { "Stream terdeteksi" },
+                            subtitle = stream.pageHost?.takeIf { it.isNotBlank() } ?: stream.host.ifBlank { stream.url },
+                            thumbnailUrl = stream.thumbnailUrl,
+                            playableUrl = stream.url,
+                            headers = stream.headers,
+                            isHls = stream.isHls,
+                            badgeLabel = badgeText,
+                        )
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End,
                         ) {
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    val badgeColor = if (stream.isHls) DanywhereColors.AuroraViolet else DanywhereColors.AuroraCyan
-                                    Text(
-                                        text = if (stream.isHls) "M3U8" else "MP4",
-                                        style = MonoSmallStyle,
-                                        color = DanywhereColors.OnSurface,
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(6.dp))
-                                            .background(badgeColor.copy(alpha = 0.24f))
-                                            .border(1.dp, badgeColor.copy(alpha = 0.45f), RoundedCornerShape(6.dp))
-                                            .padding(horizontal = 6.dp, vertical = 2.dp),
-                                    )
-                                    Text(
-                                        text = stream.qualityHint,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = DanywhereColors.OnSurface,
-                                    )
-                                }
-                                Text(
-                                    text = stream.host.ifBlank { stream.url },
-                                    style = MonoSmallStyle,
-                                    color = DanywhereColors.OnSurfaceMuted,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
                             AuroraButton(
                                 label = "Download",
                                 icon = Icons.Rounded.Download,

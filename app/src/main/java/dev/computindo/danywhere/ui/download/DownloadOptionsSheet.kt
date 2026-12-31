@@ -39,8 +39,8 @@ import dev.computindo.danywhere.download.DownloadFormatOption
 import dev.computindo.danywhere.download.FormatSelector
 import dev.computindo.danywhere.download.MediaMetadata
 import dev.computindo.danywhere.ui.components.AuroraButton
-import dev.computindo.danywhere.ui.components.FlatPanel
 import dev.computindo.danywhere.ui.components.GlassSheet
+import dev.computindo.danywhere.ui.components.MediaPreviewPlayer
 import dev.computindo.danywhere.ui.theme.DanywhereColors
 import dev.computindo.danywhere.ui.theme.MonoSmallStyle
 
@@ -91,49 +91,15 @@ fun DownloadOptionsSheet(
                     }
                 }
 
-                FlatPanel(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        if (!metadata.thumbnailUrl.isNullOrBlank()) {
-                            AsyncImage(
-                                model = metadata.thumbnailUrl,
-                                contentDescription = metadata.title,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .size(width = 96.dp, height = 56.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(DanywhereColors.SurfaceContainer),
-                            )
-                        }
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Text(
-                                text = metadata.title,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = DanywhereColors.OnSurface,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = "${metadata.platform.displayName}${formatDuration(metadata.durationSec)?.let { " • $it" }.orEmpty()}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = DanywhereColors.OnSurfaceMuted,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                }
+                MediaPreviewPlayer(
+                    title = metadata.title,
+                    subtitle = "${metadata.platform.displayName}${formatDuration(metadata.durationSec)?.let { " • $it" }.orEmpty()}",
+                    thumbnailUrl = metadata.thumbnailUrl,
+                    playableUrl = metadata.previewUrl,
+                    headers = metadata.previewHeaders,
+                    isHls = metadata.previewUrl?.contains(".m3u8", ignoreCase = true) == true,
+                    badgeLabel = metadata.platform.displayName.uppercase(),
+                )
 
                 Text(
                     text = "Pilih kualitas",

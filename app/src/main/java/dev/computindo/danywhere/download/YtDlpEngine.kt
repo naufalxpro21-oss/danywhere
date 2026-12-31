@@ -9,7 +9,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import java.io.File
+import java.util.concurrent.TimeUnit
 
 data class MediaMetadata(
     val sourceUrl: String,
@@ -18,6 +21,8 @@ data class MediaMetadata(
     val durationSec: Long?,
     val thumbnailUrl: String?,
     val options: List<DownloadFormatOption>,
+    val previewUrl: String? = null,
+    val previewHeaders: Map<String, String> = emptyMap(),
 )
 
 data class YtDlpUpdateResult(
@@ -54,6 +59,7 @@ class YtDlpEngine(private val context: Context) {
         parsed: ParsedLink,
         cookieFile: File? = null,
         userAgent: String? = null,
+        cookieHeader: String? = null,
     ): MediaMetadata {
         ensureInitialized()
         return withContext(Dispatchers.IO) {
@@ -102,6 +108,21 @@ class YtDlpEngine(private val context: Context) {
             if (options.isEmpty()) {
                 error("Format video atau audio nggak ditemukan untuk link ini.")
             }
+            val bestProgressive = info.formats.orEmpty()
+                .filter { !it.url.isNullOrBlank() && it.vcodec != "none" && it.acodec != "none" }
+                .minByOrNull { kotlin.math.abs((it.height.takeIf { h -> h > 0 } ?: 720) - 720) }
+                ?: info.formats.orEmpty().firstOrNull { !it.url.isNullOrBlank() && it.acodec != "none" }
+            val resolvedPreviewUrl = info.url?.takeIf { it.startsWith("http") }
+                ?: bestProgressive?.url?.takeIf { it.startsWith("http") }
+            val previewHeaders = buildMap {
+                if (!userAgent.isNullOrBlank()) put("User-Agent", userAgent)
+                if (!cookieHeader.isNullOrBlank()) put("Cookie", cookieHeader)
+                val origin = runCatching {
+                    val u = java.net.URI(parsed.url)
+                    if (u.scheme != null && u.host != null) "${u.scheme}://${u.host}/" else null
+                }.getOrNull()
+                if (!origin.isNullOrBlank()) put("Referer", origin)
+            }
             MediaMetadata(
                 sourceUrl = parsed.url,
                 title = info.title?.takeIf { it.isNotBlank() } ?: "Media ${parsed.platform.displayName}",
@@ -109,6 +130,8 @@ class YtDlpEngine(private val context: Context) {
                 durationSec = info.duration.takeIf { it > 0 }?.toLong(),
                 thumbnailUrl = info.thumbnail?.takeIf { it.isNotBlank() },
                 options = options,
+                previewUrl = resolvedPreviewUrl,
+                previewHeaders = previewHeaders,
             )
         }
     }
@@ -185,14 +208,77 @@ class YtDlpEngine(private val context: Context) {
         return withContext(Dispatchers.IO) {
             try {
                 ensureInitialized()
-                YoutubeDL.getInstance().version(context.applicationContext)
-                    ?.trim()
-                    ?.takeIf { it.isNotBlank() }
-                    ?: "Tidak terbaca (coba Cek update)"
+                readInstalledVersion() ?: "Tidak terbaca"
             } catch (t: Throwable) {
                 "Gagal init: ${(t.message ?: "error").take(60)}"
             }
         }
+    }
+
+    private fun readInstalledVersion(): String? {
+        val sdkVer = runCatching {
+            YoutubeDL.getInstance().version(context.applicationContext)?.trim()
+        }.getOrNull()?.takeIf { it.isNotBlank() }
+        if (sdkVer != null) return sdkVer
+
+        // Fallback: query binary directly via --version
+        return runCatching {
+            val req = YoutubeDLRequest("").apply { addOption("--version") }
+            val resp = YoutubeDL.getInstance().execute(req)
+            resp.out.lineSequence()
+                .map { it.trim() }
+                .firstOrNull { Regex("""^\d{4}\.\d{2}\.\d{2}""").containsMatchIn(it) }
+        }.getOrNull()?.takeIf { it.isNotBlank() }
+    }
+
+    private fun updateViaDirectReleaseFallback(): String? {
+        val noRedirectClient = OkHttpClient.Builder()
+            .followRedirects(false)
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(45, TimeUnit.SECONDS)
+            .build()
+        val followClient = noRedirectClient.newBuilder()
+            .followRedirects(true)
+            .build()
+
+        val tag = runCatching {
+            val req = Request.Builder()
+                .url("https://github.com/yt-dlp/yt-dlp/releases/latest")
+                .header("User-Agent", "Danywhere")
+                .head()
+                .build()
+            noRedirectClient.newCall(req).execute().use { resp ->
+                val loc = resp.header("Location").orEmpty()
+                loc.substringAfterLast("/tag/", "").trim().takeIf { it.isNotBlank() }
+            }
+        }.getOrNull() ?: return null
+
+        val targetDir = File(context.noBackupFilesDir, "youtubedl-android/yt-dlp").apply { mkdirs() }
+        val targetFile = File(targetDir, "yt-dlp")
+        val tmpFile = File(targetDir, "yt-dlp.tmp")
+        val downloadUrl = "https://github.com/yt-dlp/yt-dlp/releases/download/$tag/yt-dlp"
+        return runCatching {
+            val req = Request.Builder()
+                .url(downloadUrl)
+                .header("User-Agent", "Danywhere")
+                .build()
+            followClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) error("HTTP ${resp.code}")
+                val body = resp.body ?: error("Kosong")
+                tmpFile.outputStream().use { out -> body.byteStream().copyTo(out) }
+            }
+            if (tmpFile.length() < 1_000_000L) {
+                tmpFile.delete()
+                error("File update terlalu kecil")
+            }
+            if (targetFile.exists()) targetFile.delete()
+            if (!tmpFile.renameTo(targetFile)) {
+                tmpFile.copyTo(targetFile, overwrite = true)
+                tmpFile.delete()
+            }
+            targetFile.setExecutable(true, false)
+            tag
+        }.getOrNull()
     }
 
     suspend fun updateYtDlp(): YtDlpUpdateResult {
@@ -203,9 +289,7 @@ class YtDlpEngine(private val context: Context) {
                     context.applicationContext,
                     YoutubeDL.UpdateChannel.STABLE,
                 )
-                val ver = runCatching {
-                    YoutubeDL.getInstance().version(context.applicationContext)?.trim()
-                }.getOrNull()?.takeIf { it.isNotBlank() } ?: "Tidak terbaca"
+                val ver = readInstalledVersion() ?: "Tidak terbaca"
                 when (status) {
                     YoutubeDL.UpdateStatus.DONE -> YtDlpUpdateResult(
                         success = true,
@@ -224,16 +308,23 @@ class YtDlpEngine(private val context: Context) {
                     )
                 }
             } catch (err: Throwable) {
-                val ver = runCatching {
-                    YoutubeDL.getInstance().version(context.applicationContext)?.trim()
-                }.getOrNull()?.takeIf { it.isNotBlank() } ?: "Tidak terbaca"
+                val fallbackTag = updateViaDirectReleaseFallback()
+                if (fallbackTag != null) {
+                    val ver = readInstalledVersion() ?: fallbackTag
+                    return@withContext YtDlpUpdateResult(
+                        success = true,
+                        message = "yt-dlp berhasil diperbarui ke $ver (via jalur langsung).",
+                        version = ver,
+                    )
+                }
+                val ver = readInstalledVersion() ?: "Tidak terbaca"
                 val detail = listOfNotNull(
                     err.message?.takeIf { it.isNotBlank() },
                     err.cause?.message?.takeIf { it.isNotBlank() },
                 ).joinToString(" | ").ifBlank { err.javaClass.simpleName }
                 YtDlpUpdateResult(
                     success = false,
-                    message = "Gagal update (${extractReadableError(detail)}). Versi lama ($ver) tetap aman dipakai.",
+                    message = formatUpdateFailureMessage(extractReadableError(detail), ver),
                     version = ver,
                 )
             }
@@ -241,6 +332,16 @@ class YtDlpEngine(private val context: Context) {
     }
 
     companion object {
+        fun formatUpdateFailureMessage(errorDetail: String, currentVersion: String): String {
+            val readable = currentVersion.isNotBlank() &&
+                !currentVersion.equals("Tidak terbaca", ignoreCase = true) &&
+                !currentVersion.startsWith("Gagal", ignoreCase = true)
+            return if (readable) {
+                "Gagal update ($errorDetail). Versi saat ini ($currentVersion) masih terpasang."
+            } else {
+                "Gagal update ($errorDetail). Versi yt-dlp saat ini belum terbaca — cek koneksi atau coba lagi."
+            }
+        }
         fun isInstagramHighlightUrl(url: String): Boolean {
             val low = url.lowercase()
             return low.contains("instagram.com/stories/highlights/")

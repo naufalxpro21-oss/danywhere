@@ -42,9 +42,11 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.chrisbanes.haze.HazeState
+import dev.computindo.danywhere.R
 import dev.computindo.danywhere.data.db.DownloadJobEntity
 import dev.computindo.danywhere.ui.components.AuroraButton
 import dev.computindo.danywhere.ui.components.FlatPanel
@@ -52,7 +54,15 @@ import dev.computindo.danywhere.ui.components.GlassCard
 import dev.computindo.danywhere.ui.theme.DanywhereColors
 import dev.computindo.danywhere.ui.theme.MonoSmallStyle
 
-private val SupportedPlatforms = listOf("TT", "YT", "IG", "X", "FB", "TH", "PIN")
+private val SupportedPlatformLogos = listOf(
+    "TikTok" to R.drawable.ic_platform_tiktok,
+    "YouTube" to R.drawable.ic_platform_youtube,
+    "Instagram" to R.drawable.ic_platform_instagram,
+    "X" to R.drawable.ic_platform_x,
+    "Facebook" to R.drawable.ic_platform_facebook,
+    "Threads" to R.drawable.ic_platform_threads,
+    "Pinterest" to R.drawable.ic_platform_pinterest,
+)
 
 @Composable
 fun HomeScreen(
@@ -407,18 +417,19 @@ fun HomeScreen(
                     color = DanywhereColors.OnSurface.copy(alpha = 0.75f),
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    SupportedPlatforms.forEach { badge ->
+                    SupportedPlatformLogos.forEach { (label, iconRes) ->
                         FlatPanel(
                             modifier = Modifier.size(28.dp),
                             shape = RoundedCornerShape(999.dp),
-                            borderColor = Color.White.copy(alpha = 0.10f),
+                            borderColor = Color.White.copy(alpha = 0.12f),
                         ) {
-                            Text(
-                                text = badge,
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = MaterialTheme.typography.labelSmall.fontSize * 0.72f),
-                                color = DanywhereColors.OnSurface,
-                                modifier = Modifier.align(Alignment.Center),
-                                maxLines = 1,
+                            Icon(
+                                painter = painterResource(iconRes),
+                                contentDescription = label,
+                                tint = Color.Unspecified,
+                                modifier = Modifier
+                                    .size(14.dp)
+                                    .align(Alignment.Center),
                             )
                         }
                     }

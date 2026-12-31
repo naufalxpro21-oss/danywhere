@@ -74,4 +74,29 @@ class StreamDetectorTest {
         assertEquals(0, detector.count())
         assertTrue(detector.listStreams().isEmpty())
     }
+
+    @Test
+    fun storesAndUpdatesPreviewMetadataForDetectedStreams() {
+        val detector = StreamDetector()
+        val stream = detector.inspect(
+            url = "https://cdn.example.com/reel/clip.mp4",
+            fallbackReferer = "https://example.com/watch/1",
+            pageTitle = "Initial Title",
+            thumbnailUrl = "https://cdn.example.com/thumb1.jpg",
+        )
+        assertNotNull(stream)
+        assertEquals("Initial Title", stream!!.pageTitle)
+        assertEquals("https://cdn.example.com/thumb1.jpg", stream.thumbnailUrl)
+        assertEquals("example.com", stream.pageHost)
+
+        val updated = detector.updatePageMetadata(
+            pageUrl = "https://example.com/watch/1",
+            pageTitle = "Updated Video Title",
+            thumbnailUrl = "https://cdn.example.com/thumb2.jpg",
+        )
+        assertTrue(updated)
+        val after = detector.listStreams().single()
+        assertEquals("Updated Video Title", after.pageTitle)
+        assertEquals("https://cdn.example.com/thumb2.jpg", after.thumbnailUrl)
+    }
 }

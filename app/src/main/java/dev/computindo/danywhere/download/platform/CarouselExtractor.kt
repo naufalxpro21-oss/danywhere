@@ -93,10 +93,13 @@ class CarouselExtractor(
             error(igApiError ?: "Konten ini butuh login. Coba login dulu di Setelan → Akun terhubung.")
         }
 
-        val urls = extractImageUrls(html)
+        val urls = extractImageUrls(html, sourceUrl = url)
         if (urls.isEmpty()) {
             if (!igApiError.isNullOrBlank()) {
                 error("Gagal ambil foto Instagram: $igApiError")
+            }
+            if (isInstagramStoryOrHighlightUrl(url)) {
+                error("Media story Instagram tidak ditemukan (halaman hanya menampilkan shell/foto profil).")
             }
             error("Foto/carousel nggak ditemukan di link ini.")
         }
@@ -155,15 +158,15 @@ class CarouselExtractor(
             Platform.WEB -> "https://www.google.com/"
         }
 
-        private fun isStaticAssetImage(url: String): Boolean {
+        private fun isStaticAssetImage(url: String): Boolean =
+            InstagramApiClient.isProfilePicUrl(url)
+
+        private fun isInstagramStoryOrHighlightUrl(url: String): Boolean {
             val low = url.lowercase()
-            return low.contains("static.cdninstagram.com") ||
-                low.contains("rsrc.php") ||
-                low.contains("instagram-logo") ||
-                low.contains("ig_glyph")
+            return low.contains("instagram.com/stories/") || low.contains("instagram.com/s/")
         }
 
-        fun extractImageUrls(html: String): List<String> {
+        fun extractImageUrls(html: String, sourceUrl: String = ""): List<String> {
             val found = linkedSetOf<String>()
             DISPLAY_URL_REGEX.findAll(html).forEach { m ->
                 val clean = m.groupValues[1]
@@ -194,7 +197,7 @@ class CarouselExtractor(
                     found.add(m.value)
                 }
             }
-            if (found.isEmpty()) {
+            if (found.isEmpty() && !isInstagramStoryOrHighlightUrl(sourceUrl)) {
                 val ogMatches = OG_IMAGE_REGEX.findAll(html) + OG_IMAGE_REV_REGEX.findAll(html)
                 ogMatches.forEach { m ->
                     val clean = m.groupValues[1].replace("&amp;", "&").replace("\\u0026", "&")

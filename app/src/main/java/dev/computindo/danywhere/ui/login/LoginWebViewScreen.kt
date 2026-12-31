@@ -9,9 +9,12 @@ import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
+import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.webkit.WebViewDatabase
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -77,9 +80,46 @@ fun LoginWebViewScreen(
         mutableStateOf(runCatching { CookieExporter.hasSessionCookie(platform) }.getOrDefault(false))
     }
     var showIncompleteDialog by remember { mutableStateOf(false) }
+    var autoCompleted by remember(platform) { mutableStateOf(false) }
+    val pollRunnableRef = remember { AtomicReference<Runnable?>(null) }
 
-    fun refreshSessionFlag() {
-        sessionDetected = runCatching { CookieExporter.hasSessionCookie(platform) }.getOrDefault(false)
+    fun cancelPoll(wv: WebView?) {
+        pollRunnableRef.getAndSet(null)?.let { r -> wv?.removeCallbacks(r) }
+    }
+
+    fun refreshSessionFlag(autoExitIfReady: Boolean = false) {
+        val ready = runCatching { CookieExporter.hasSessionCookie(platform) }.getOrDefault(false)
+        sessionDetected = ready
+        if (ready && autoExitIfReady && !autoCompleted && platform != Platform.WEB) {
+            autoCompleted = true
+            runCatching { CookieManager.getInstance().flush() }
+            onDone()
+        }
+    }
+
+    fun scheduleSessionPoll(wv: WebView?) {
+        if (wv == null || autoCompleted || platform == Platform.WEB) return
+        cancelPoll(wv)
+        var remaining = 10
+        val runnable = object : Runnable {
+            override fun run() {
+                if (autoCompleted) return
+                val ready = runCatching { CookieExporter.hasSessionCookie(platform) }.getOrDefault(false)
+                sessionDetected = ready
+                if (ready) {
+                    autoCompleted = true
+                    runCatching { CookieManager.getInstance().flush() }
+                    onDone()
+                    return
+                }
+                remaining -= 1
+                if (remaining > 0) {
+                    wv.postDelayed(this, 1_000L)
+                }
+            }
+        }
+        pollRunnableRef.set(runnable)
+        wv.post(runnable)
     }
 
     fun reloadFresh() {
@@ -280,12 +320,28 @@ fun LoginWebViewScreen(
                             cm.setAcceptCookie(true)
                             cm.setAcceptThirdPartyCookies(this, true)
 
+                            // Clean stale auth WebView state before loading login URL (ArchiveTune pattern)
+                            stopLoading()
+                            clearHistory()
+                            clearFormData()
+                            clearCache(true)
+                            runCatching { WebStorage.getInstance().deleteAllData() }
+                            runCatching {
+                                WebViewDatabase.getInstance(ctx.applicationContext).apply {
+                                    clearFormData()
+                                    clearHttpAuthUsernamePassword()
+                                }
+                            }
+                            if (!sessionDetected && platform != Platform.WEB) {
+                                runCatching { CookieExporter.clearCookiesForPlatform(platform) }
+                            }
+
                             settings.javaScriptEnabled = true
                             settings.domStorageEnabled = true
-                            settings.useWideViewPort = true
-                            settings.loadWithOverviewMode = true
-                            settings.javaScriptCanOpenWindowsAutomatically = false
-                            settings.setSupportMultipleWindows(false)
+                            settings.setSupportZoom(true)
+                            settings.builtInZoomControls = true
+                            settings.displayZoomControls = false
+                            settings.userAgentString = sanitizeLoginUserAgent(settings.userAgentString)
                             settings.cacheMode = WebSettings.LOAD_DEFAULT
 
                             webChromeClient = object : WebChromeClient() {
@@ -317,14 +373,34 @@ fun LoginWebViewScreen(
 
                                 override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
                                     super.doUpdateVisitedHistory(view, url, isReload)
-                                    refreshSessionFlag()
+                                    refreshSessionFlag(autoExitIfReady = false)
+                                    scheduleSessionPoll(view)
                                 }
 
                                 override fun onPageFinished(view: WebView?, url: String?) {
                                     super.onPageFinished(view, url)
                                     loadProgress = 100
                                     runCatching { cm.flush() }
-                                    refreshSessionFlag()
+                                    refreshSessionFlag(autoExitIfReady = false)
+                                    scheduleSessionPoll(view)
+                                }
+
+                                override fun onReceivedHttpError(
+                                    view: WebView?,
+                                    request: WebResourceRequest?,
+                                    errorResponse: WebResourceResponse?,
+                                ) {
+                                    super.onReceivedHttpError(view, request, errorResponse)
+                                    if (request?.isForMainFrame == true && errorResponse != null && errorResponse.statusCode >= 400) {
+                                        val code = errorResponse.statusCode
+                                        val reason = errorResponse.reasonPhrase.orEmpty().trim()
+                                        val host = request.url?.host.orEmpty()
+                                        loadError = if (reason.isNotBlank()) {
+                                            "Server $host menolak permintaan login (HTTP $code $reason)."
+                                        } else {
+                                            "Server $host menolak permintaan login (HTTP $code)."
+                                        }
+                                    }
                                 }
 
                                 override fun onReceivedError(
@@ -347,6 +423,7 @@ fun LoginWebViewScreen(
                                     view: WebView?,
                                     detail: RenderProcessGoneDetail?,
                                 ): Boolean {
+                                    cancelPoll(view)
                                     webViewRef.compareAndSet(view, null)
                                     loadError = "Renderer halaman berhenti. Ketuk Muat ulang untuk membuka lagi."
                                     return true
@@ -357,6 +434,7 @@ fun LoginWebViewScreen(
                         }
                     },
                     onRelease = { wv ->
+                        cancelPoll(wv)
                         runCatching { CookieManager.getInstance().flush() }
                         webViewRef.compareAndSet(wv, null)
                         runCatching {
@@ -402,4 +480,12 @@ fun LoginWebViewScreen(
             }
         }
     }
+}
+
+private fun sanitizeLoginUserAgent(rawUa: String): String {
+    return rawUa
+        .replace("; wv", "")
+        .replace(Regex("""Version/\d+(\.\d+)?\s*"""), "")
+        .replace(Regex("""\s{2,}"""), " ")
+        .trim()
 }

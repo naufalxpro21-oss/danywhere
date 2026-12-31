@@ -60,6 +60,34 @@ object InstagramApiClient {
         return user to itemId
     }
 
+    fun extractStoryMediaId(url: String): String? {
+        val query = runCatching { java.net.URI(url).rawQuery }.getOrNull().orEmpty()
+        if (query.isNotBlank()) {
+            val raw = query.split("&")
+                .firstOrNull { it.startsWith("story_media_id=", ignoreCase = true) }
+                ?.substringAfter("=")
+                ?.substringBefore("_")
+                ?.trim()
+                ?.takeIf { it.all { ch -> ch.isDigit() } && it.isNotEmpty() }
+            if (raw != null) return raw
+        }
+        return extractStoryTarget(url)?.second?.takeIf { it.all { ch -> ch.isDigit() } && it.isNotEmpty() }
+    }
+
+    fun isProfilePicUrl(url: String?): Boolean {
+        if (url.isNullOrBlank()) return false
+        val low = url.lowercase()
+        return low.contains("t51.2885-19") ||
+            low.contains("profile_pic") ||
+            low.contains("/s150x150/") ||
+            low.contains("/s320x320/") ||
+            low.contains("s150x150") ||
+            low.contains("static.cdninstagram.com") ||
+            low.contains("rsrc.php") ||
+            low.contains("instagram-logo") ||
+            low.contains("ig_glyph")
+    }
+
     fun shortcodeToMediaId(shortcode: String): String? {
         if (shortcode.isBlank()) return null
         var mediaId = BigInteger.ZERO
@@ -262,9 +290,33 @@ object InstagramApiClient {
         userAgent: String? = null,
     ): JSONObject? = withContext(Dispatchers.IO) {
         if (cookieHeader.isNullOrBlank()) return@withContext null
-        val ua = userAgent?.takeIf { it.isNotBlank() } ?: DEFAULT_MOBILE_UA
+        val primaryUa = userAgent?.takeIf { it.isNotBlank() } ?: DEFAULT_MOBILE_UA
         val csrf = extractCookieValue(cookieHeader, "csrftoken")
+        val targetStoryId = extractStoryMediaId(sourceUrl)
 
+        // Strategy 1: If URL carries a direct story_media_id / story item pk, query media/{pk}/info/ first
+        if (targetStoryId != null) {
+            for (ua in listOf(primaryUa, DESKTOP_UA).distinct()) {
+                val mediaReq = applyCommonWebHeaders(
+                    Request.Builder().url("https://www.instagram.com/api/v1/media/$targetStoryId/info/"),
+                    referer = sourceUrl,
+                    userAgent = ua,
+                    csrfToken = csrf,
+                ).header("Cookie", cookieHeader).build()
+                val directJson = runCatching {
+                    client.newCall(mediaReq).execute().use { resp ->
+                        if (!resp.isSuccessful) return@use null
+                        val body = resp.body?.string().orEmpty()
+                        if (body.trimStart().startsWith("<")) return@use null
+                        val parsed = JSONObject(body)
+                        if (extractPrimaryItem(parsed) != null) parsed else null
+                    }
+                }.getOrNull()
+                if (directJson != null) return@withContext directJson
+            }
+        }
+
+        // Strategy 2: reels_media endpoint (checks both `reels_media` array and `reels` map)
         val highlightId = extractHighlightId(sourceUrl)
         val reelId = if (highlightId != null) {
             "highlight:$highlightId"
@@ -273,7 +325,7 @@ object InstagramApiClient {
             val profileReq = applyCommonWebHeaders(
                 Request.Builder().url("https://www.instagram.com/api/v1/users/web_profile_info/?username=$username"),
                 referer = sourceUrl,
-                userAgent = ua,
+                userAgent = primaryUa,
                 csrfToken = csrf,
             ).header("Cookie", cookieHeader).build()
             val userId = runCatching {
@@ -289,36 +341,60 @@ object InstagramApiClient {
             userId
         }
 
-        val storyReq = applyCommonWebHeaders(
-            Request.Builder().url("https://www.instagram.com/api/v1/feed/reels_media/?reel_ids=$reelId"),
-            referer = sourceUrl,
-            userAgent = ua,
-            csrfToken = csrf,
-        ).header("Cookie", cookieHeader).build()
+        for (ua in listOf(primaryUa, DESKTOP_UA).distinct()) {
+            val storyReq = applyCommonWebHeaders(
+                Request.Builder().url("https://www.instagram.com/api/v1/feed/reels_media/?reel_ids=$reelId"),
+                referer = sourceUrl,
+                userAgent = ua,
+                csrfToken = csrf,
+            ).header("Cookie", cookieHeader).build()
 
-        runCatching {
-            client.newCall(storyReq).execute().use { resp ->
-                if (!resp.isSuccessful) return@use null
-                val body = resp.body?.string().orEmpty()
-                if (body.trimStart().startsWith("<")) return@use null
-                val json = JSONObject(body)
-                val reels = json.optJSONArray("reels_media") ?: return@use null
-                val targetStoryId = extractStoryTarget(sourceUrl)?.second
-                val items = mutableListOf<JSONObject>()
-                for (i in 0 until reels.length()) {
-                    val arr = reels.optJSONObject(i)?.optJSONArray("items") ?: continue
-                    for (j in 0 until arr.length()) {
-                        val it = arr.optJSONObject(j) ?: continue
-                        val pk = it.optString("pk")
-                        if (targetStoryId == null || pk == targetStoryId || it.optString("id").startsWith(targetStoryId)) {
-                            items.add(it)
-                        }
-                    }
+            val parsed = runCatching {
+                client.newCall(storyReq).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use null
+                    val body = resp.body?.string().orEmpty()
+                    if (body.trimStart().startsWith("<")) return@use null
+                    parseStoryItemsFromReelsJson(JSONObject(body), targetStoryId)
                 }
-                if (items.isEmpty()) return@use null
-                JSONObject().put("items", JSONArray(items))
+            }.getOrNull()
+            if (parsed != null) return@withContext parsed
+        }
+        null
+    }
+
+    fun parseStoryItemsFromReelsJson(json: JSONObject, targetStoryId: String? = null): JSONObject? {
+        val allItems = mutableListOf<JSONObject>()
+        val filteredItems = mutableListOf<JSONObject>()
+
+        fun collectFromReelObj(reelObj: JSONObject?) {
+            val arr = reelObj?.optJSONArray("items") ?: return
+            for (j in 0 until arr.length()) {
+                val it = arr.optJSONObject(j) ?: continue
+                allItems.add(it)
+                val pk = it.optString("pk")
+                val id = it.optString("id")
+                if (targetStoryId == null || pk == targetStoryId || id.startsWith(targetStoryId)) {
+                    filteredItems.add(it)
+                }
             }
-        }.getOrNull()
+        }
+
+        val reelsArr = json.optJSONArray("reels_media")
+        if (reelsArr != null) {
+            for (i in 0 until reelsArr.length()) {
+                collectFromReelObj(reelsArr.optJSONObject(i))
+            }
+        }
+        val reelsMap = json.optJSONObject("reels")
+        if (reelsMap != null) {
+            val keys = reelsMap.keys()
+            while (keys.hasNext()) {
+                collectFromReelObj(reelsMap.optJSONObject(keys.next()))
+            }
+        }
+        val chosen = if (filteredItems.isNotEmpty()) filteredItems else allItems
+        if (chosen.isEmpty()) return null
+        return JSONObject().put("items", JSONArray(chosen))
     }
 
     fun extractMediaJsonFromHtml(html: String): JSONObject? {

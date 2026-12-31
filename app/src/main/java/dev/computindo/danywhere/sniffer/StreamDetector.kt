@@ -10,6 +10,9 @@ data class DetectedStream(
     val host: String,
     val headers: Map<String, String>,
     val detectedAtMs: Long = System.currentTimeMillis(),
+    val pageTitle: String? = null,
+    val thumbnailUrl: String? = null,
+    val pageHost: String? = null,
 )
 
 /**
@@ -45,6 +48,9 @@ class StreamDetector {
         fallbackUserAgent: String? = null,
         fallbackReferer: String? = null,
         cookieHeader: String? = null,
+        pageTitle: String? = null,
+        thumbnailUrl: String? = null,
+        pageHost: String? = null,
     ): DetectedStream? {
         if (!isCandidateMediaUrl(url)) return null
 
@@ -66,6 +72,8 @@ class StreamDetector {
         val isHls = url.contains(".m3u8", ignoreCase = true)
         val host = runCatching { URI(url).host.orEmpty() }.getOrDefault("")
         val quality = extractQualityHint(url)
+        val resolvedPageHost = pageHost?.takeIf { it.isNotBlank() }
+            ?: fallbackReferer?.let { runCatching { URI(it).host.orEmpty() }.getOrNull() }?.takeIf { it.isNotBlank() }
 
         val stream = DetectedStream(
             url = url,
@@ -74,6 +82,9 @@ class StreamDetector {
             qualityHint = quality,
             host = host,
             headers = mergedHeaders,
+            pageTitle = pageTitle?.takeIf { it.isNotBlank() },
+            thumbnailUrl = thumbnailUrl?.takeIf { it.startsWith("http") },
+            pageHost = resolvedPageHost,
         )
 
         synchronized(lock) {
@@ -81,6 +92,35 @@ class StreamDetector {
             streams[canonical] = stream
             return stream
         }
+    }
+
+    fun updatePageMetadata(
+        pageUrl: String?,
+        pageTitle: String?,
+        thumbnailUrl: String?,
+    ): Boolean {
+        val cleanTitle = pageTitle?.trim()?.takeIf { it.isNotBlank() }
+        val cleanThumb = thumbnailUrl?.trim()?.takeIf { it.startsWith("http") }
+        val targetHost = pageUrl?.let { runCatching { URI(it).host?.lowercase().orEmpty() }.getOrNull() }?.takeIf { it.isNotBlank() }
+        if (cleanTitle == null && cleanThumb == null) return false
+        var changed = false
+        synchronized(lock) {
+            streams.entries.forEach { entry ->
+                val cur = entry.value
+                val samePage = targetHost == null ||
+                    cur.pageHost?.equals(targetHost, ignoreCase = true) == true ||
+                    cur.headers["Referer"]?.contains(targetHost, ignoreCase = true) == true
+                if (!samePage) return@forEach
+                val nextTitle = cleanTitle ?: cur.pageTitle
+                val nextThumb = cleanThumb ?: cur.thumbnailUrl
+                val nextHost = cur.pageHost ?: targetHost
+                if (nextTitle != cur.pageTitle || nextThumb != cur.thumbnailUrl || nextHost != cur.pageHost) {
+                    entry.setValue(cur.copy(pageTitle = nextTitle, thumbnailUrl = nextThumb, pageHost = nextHost))
+                    changed = true
+                }
+            }
+        }
+        return changed
     }
 
     companion object {

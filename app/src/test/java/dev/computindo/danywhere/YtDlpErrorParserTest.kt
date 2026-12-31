@@ -31,4 +31,15 @@ class YtDlpErrorParserTest {
         assertTrue(YtDlpEngine.isLoginRequiredMessage("ERROR: [Instagram] abc: checkpoint_required"))
         assertTrue(YtDlpEngine.isInstagramHighlightUrl("https://www.instagram.com/stories/highlights/18089252668484051/"))
     }
+
+    @Test
+    fun formatsHonestUpdateFailureWithoutUnreadableSafeClaim() {
+        val unknown = YtDlpEngine.formatUpdateFailureMessage("HTTP 403", "Tidak terbaca")
+        assertTrue(!unknown.contains("tetap aman dipakai", ignoreCase = true))
+        assertTrue(unknown.contains("belum terbaca", ignoreCase = true))
+
+        val known = YtDlpEngine.formatUpdateFailureMessage("timeout", "2026.12.01")
+        assertTrue(known.contains("2026.12.01"))
+        assertTrue(!known.contains("tetap aman dipakai", ignoreCase = true))
+    }
 }

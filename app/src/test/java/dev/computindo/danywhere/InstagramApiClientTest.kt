@@ -120,4 +120,60 @@ class InstagramApiClientTest {
         assertNotNull(parsed)
         assertEquals("https://cdn.example.com/html.jpg", parsed!!.items[0].downloadUrl)
     }
+
+    @Test
+    fun extractsStoryMediaIdAndFiltersProfilePics() {
+        val highlightUrl =
+            "https://www.instagram.com/stories/highlights/17937933023458492/?story_media_id=4046058115831822558_46962170657"
+        assertEquals("4046058115831822558", InstagramApiClient.extractStoryMediaId(highlightUrl))
+        assertEquals(
+            "3305951717468301433",
+            InstagramApiClient.extractStoryMediaId("https://www.instagram.com/stories/johndoe/3305951717468301433/"),
+        )
+        assertEquals(
+            true,
+            InstagramApiClient.isProfilePicUrl(
+                "https://scontent.cdninstagram.com/v/t51.2885-19/12345_n.jpg?stp=dst-jpg_s150x150",
+            ),
+        )
+        assertEquals(
+            false,
+            InstagramApiClient.isProfilePicUrl(
+                "https://scontent.cdninstagram.com/v/t51.2885-15/67890_n.jpg",
+            ),
+        )
+    }
+
+    @Test
+    fun parsesStoryItemsFromReelsMapAndRejectsStoryOgImageProfilePic() {
+        val reelsMapJson = JSONObject(
+            """
+            {
+              "reels": {
+                "highlight:17937933023458492": {
+                  "items": [
+                    {"pk": "111", "id": "111_46962170657", "display_url": "https://cdn.example.com/s1.jpg"},
+                    {"pk": "4046058115831822558", "id": "4046058115831822558_46962170657", "display_url": "https://cdn.example.com/s2.jpg"}
+                  ]
+                }
+              }
+            }
+            """.trimIndent(),
+        )
+        val parsed = InstagramApiClient.parseStoryItemsFromReelsJson(reelsMapJson, "4046058115831822558")
+        assertNotNull(parsed)
+        assertEquals(1, parsed!!.getJSONArray("items").length())
+        assertEquals("4046058115831822558", parsed.getJSONArray("items").getJSONObject(0).getString("pk"))
+
+        val storyHtmlWithProfilePic = """
+            <html><head>
+            <meta property="og:image" content="https://scontent.cdninstagram.com/v/t51.2885-19/avatar_n.jpg"/>
+            </head><body></body></html>
+        """.trimIndent()
+        val urls = dev.computindo.danywhere.download.platform.CarouselExtractor.extractImageUrls(
+            html = storyHtmlWithProfilePic,
+            sourceUrl = "https://www.instagram.com/stories/someuser/12345/",
+        )
+        assertEquals(emptyList<String>(), urls)
+    }
 }

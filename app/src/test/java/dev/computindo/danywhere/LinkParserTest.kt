@@ -50,7 +50,10 @@ class LinkParserTest {
         val parsed = LinkParser.parse(raw)
         assertNotNull(parsed)
         assertEquals(Platform.INSTAGRAM, parsed!!.platform)
-        assertEquals("https://www.instagram.com/stories/highlights/18089252668484051/", parsed.url)
+        assertEquals(
+            "https://www.instagram.com/stories/highlights/18089252668484051/?story_media_id=3305951717468301433_4410293871",
+            parsed.url,
+        )
     }
 
     @Test

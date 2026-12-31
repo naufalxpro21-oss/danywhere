@@ -93,64 +93,84 @@ fun CarouselOptionsSheet(
                 )
             }
 
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(3),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 320.dp),
-            ) {
-                items(result.items, key = { it.index }) { item ->
-                    val isSelected = item.index in selectedIndices
-                    Box(
-                        modifier = Modifier
-                            .aspectRatio(1f)
-                            .clip(RoundedCornerShape(12.dp))
-                            .border(
-                                width = if (isSelected) 2.dp else 1.dp,
-                                color = if (isSelected) DanywhereColors.AuroraCyan else Color.White.copy(alpha = 0.15f),
-                                shape = RoundedCornerShape(12.dp),
-                            )
-                            .alpha(if (isSelected) 1f else 0.72f)
-                            .clickable {
-                                selectedIndices = if (isSelected) {
-                                    selectedIndices - item.index
-                                } else {
-                                    selectedIndices + item.index
-                                }
-                            },
-                    ) {
-                        AsyncImage(
-                            model = item.thumbnailUrl,
-                            contentDescription = "Foto ${item.index + 1}",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
-                        )
+            if (result.items.size == 1) {
+                val single = result.items.first()
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 200.dp, max = 380.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(DanywhereColors.SurfaceContainer)
+                        .border(1.dp, DanywhereColors.AuroraCyan.copy(alpha = 0.45f), RoundedCornerShape(16.dp)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    AsyncImage(
+                        model = single.thumbnailUrl,
+                        contentDescription = result.title,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            } else {
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(3),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 320.dp),
+                ) {
+                    items(result.items, key = { it.index }) { item ->
+                        val isSelected = item.index in selectedIndices
                         Box(
                             modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .padding(6.dp)
-                                .size(22.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    if (isSelected) DanywhereColors.AuroraCyan
-                                    else DanywhereColors.Background.copy(alpha = 0.72f),
-                                )
+                                .aspectRatio(1f)
+                                .clip(RoundedCornerShape(12.dp))
                                 .border(
-                                    width = 1.dp,
-                                    color = if (isSelected) DanywhereColors.AuroraCyan else Color.White.copy(alpha = 0.5f),
-                                    shape = CircleShape,
-                                ),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            if (isSelected) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Check,
-                                    contentDescription = null,
-                                    tint = DanywhereColors.OnAuroraCyan,
-                                    modifier = Modifier.size(14.dp),
+                                    width = if (isSelected) 2.dp else 1.dp,
+                                    color = if (isSelected) DanywhereColors.AuroraCyan else Color.White.copy(alpha = 0.15f),
+                                    shape = RoundedCornerShape(12.dp),
                                 )
+                                .alpha(if (isSelected) 1f else 0.72f)
+                                .clickable {
+                                    selectedIndices = if (isSelected) {
+                                        selectedIndices - item.index
+                                    } else {
+                                        selectedIndices + item.index
+                                    }
+                                },
+                        ) {
+                            AsyncImage(
+                                model = item.thumbnailUrl,
+                                contentDescription = "Foto ${item.index + 1}",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(6.dp)
+                                    .size(22.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (isSelected) DanywhereColors.AuroraCyan
+                                        else DanywhereColors.Background.copy(alpha = 0.72f),
+                                    )
+                                    .border(
+                                        width = 1.dp,
+                                        color = if (isSelected) DanywhereColors.AuroraCyan else Color.White.copy(alpha = 0.5f),
+                                        shape = CircleShape,
+                                    ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (isSelected) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = null,
+                                        tint = DanywhereColors.OnAuroraCyan,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                }
                             }
                         }
                     }

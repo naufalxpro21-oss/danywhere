@@ -42,6 +42,7 @@ import dev.computindo.danywhere.download.SaveTarget
 import dev.computindo.danywhere.ui.components.AuroraButton
 import dev.computindo.danywhere.ui.components.FlatPanel
 import dev.computindo.danywhere.ui.components.GlassSheet
+import dev.computindo.danywhere.ui.components.MediaPreviewPlayer
 import dev.computindo.danywhere.ui.theme.DanywhereColors
 import dev.computindo.danywhere.ui.theme.MonoSmallStyle
 
@@ -54,6 +55,11 @@ fun SaveDestinationSheet(
     initialFolder: String,
     initialTreeUri: String?,
     hazeState: HazeState,
+    previewThumbnailUrl: String? = null,
+    previewPlayUrl: String? = null,
+    previewHeaders: Map<String, String> = emptyMap(),
+    previewIsHls: Boolean = false,
+    previewSubtitle: String? = null,
     onPickSystemFolder: ((onPicked: (String) -> Unit) -> Unit)? = null,
     onDismiss: () -> Unit,
     onConfirm: (SaveTarget) -> Unit,
@@ -160,6 +166,18 @@ fun SaveDestinationSheet(
                             .padding(horizontal = 8.dp, vertical = 4.dp),
                     )
                 }
+            }
+
+            if (!previewThumbnailUrl.isNullOrBlank() || !previewPlayUrl.isNullOrBlank()) {
+                MediaPreviewPlayer(
+                    title = initialBaseName,
+                    subtitle = previewSubtitle,
+                    thumbnailUrl = previewThumbnailUrl,
+                    playableUrl = previewPlayUrl,
+                    headers = previewHeaders,
+                    isHls = previewIsHls,
+                    badgeLabel = extensionBadge.uppercase(),
+                )
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

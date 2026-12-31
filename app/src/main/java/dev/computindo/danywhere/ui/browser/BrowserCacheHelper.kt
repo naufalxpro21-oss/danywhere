@@ -9,21 +9,31 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 object BrowserCacheHelper {
+    private fun cacheTargets(context: Context): List<File> = listOf(
+        File(context.cacheDir, "WebView"),
+        File(context.cacheDir, "carousel_tmp"),
+        File(context.cacheDir, "image_cache"),
+        File(context.dataDir, "app_webview/Default/Cache"),
+        File(context.dataDir, "app_webview/Default/Code Cache"),
+        File(context.dataDir, "app_webview/Default/GPUCache"),
+        File(context.dataDir, "app_webview/Default/Service Worker"),
+        File(context.dataDir, "app_webview/Default/IndexedDB"),
+        File(context.dataDir, "app_webview/Default/Local Storage"),
+        File(context.dataDir, "app_webview/Cache"),
+        File(context.dataDir, "app_webview/GPUCache"),
+    )
+
+    suspend fun estimateCacheBytes(context: Context): Long = withContext(Dispatchers.IO) {
+        cacheTargets(context).sumOf { dirSize(it) }
+    }
+
     suspend fun clearBrowserCache(
         context: Context,
         includeCookies: Boolean = false,
     ): Long {
         var bytesFreed = 0L
         withContext(Dispatchers.IO) {
-            val targets = listOf(
-                File(context.cacheDir, "WebView"),
-                File(context.dataDir, "app_webview/Default/Cache"),
-                File(context.dataDir, "app_webview/Default/Code Cache"),
-                File(context.dataDir, "app_webview/Default/GPUCache"),
-                File(context.dataDir, "app_webview/Cache"),
-                File(context.dataDir, "app_webview/GPUCache"),
-            )
-            targets.forEach { dir ->
+            cacheTargets(context).forEach { dir ->
                 if (dir.exists()) {
                     bytesFreed += dirSize(dir)
                     dir.deleteRecursively()
