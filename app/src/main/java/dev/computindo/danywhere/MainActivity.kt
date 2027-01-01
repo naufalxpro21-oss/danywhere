@@ -580,15 +580,15 @@ private fun DanywhereRoot(
                         return@launch
                     }
                     wvMedia?.toVideoPair(parsed.url)?.let { (directUrl, meta) ->
-                        val headers = buildMap {
+                        val headers = buildMap<String, String> {
                             putAll(wvMedia.headers)
-                            if (none { it.key.equals("cookie", ignoreCase = true) } && !cookieHeader.isNullOrBlank()) {
+                            if (wvMedia.headers.keys.none { it.equals("cookie", ignoreCase = true) } && !cookieHeader.isNullOrBlank()) {
                                 put("Cookie", cookieHeader)
                             }
-                            if (none { it.key.equals("user-agent", ignoreCase = true) } && !platformUserAgent.isNullOrBlank()) {
+                            if (wvMedia.headers.keys.none { it.equals("user-agent", ignoreCase = true) } && !platformUserAgent.isNullOrBlank()) {
                                 put("User-Agent", platformUserAgent)
                             }
-                            if (none { it.key.equals("referer", ignoreCase = true) }) {
+                            if (wvMedia.headers.keys.none { it.equals("referer", ignoreCase = true) }) {
                                 put("Referer", TikTokWebViewExtractor.REFERER)
                             }
                         }
@@ -688,15 +688,15 @@ private fun DanywhereRoot(
                         return@launch
                     }
                     wvMedia?.toVideoPair(parsed.url)?.let { (directUrl, meta) ->
-                        val headers = buildMap {
+                        val headers = buildMap<String, String> {
                             putAll(wvMedia.headers)
-                            if (none { it.key.equals("cookie", ignoreCase = true) } && !cookieHeader.isNullOrBlank()) {
+                            if (wvMedia.headers.keys.none { it.equals("cookie", ignoreCase = true) } && !cookieHeader.isNullOrBlank()) {
                                 put("Cookie", cookieHeader)
                             }
-                            if (none { it.key.equals("user-agent", ignoreCase = true) } && !platformUserAgent.isNullOrBlank()) {
+                            if (wvMedia.headers.keys.none { it.equals("user-agent", ignoreCase = true) } && !platformUserAgent.isNullOrBlank()) {
                                 put("User-Agent", platformUserAgent)
                             }
-                            if (none { it.key.equals("referer", ignoreCase = true) }) {
+                            if (wvMedia.headers.keys.none { it.equals("referer", ignoreCase = true) }) {
                                 put("Referer", TikTokWebViewExtractor.REFERER)
                             }
                         }
