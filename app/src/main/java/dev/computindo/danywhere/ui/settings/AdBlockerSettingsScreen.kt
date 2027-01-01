@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.HorizontalDivider
@@ -67,6 +68,8 @@ fun AdBlockerSettingsScreen(
     onRefreshFilterLists: () -> Unit = {},
     onSaveCustomBlocked: (String) -> Unit,
     onSaveCustomAllowed: (String) -> Unit,
+    onRemoveCustomBlocked: (String) -> Unit = {},
+    onRemoveCustomAllowed: (String) -> Unit = {},
     onImportUbolJson: (String) -> Result<Unit>,
     onResetCounter: () -> Unit,
     onResetDefaults: () -> Unit,
@@ -404,6 +407,109 @@ fun AdBlockerSettingsScreen(
                     feedbackMessage = "URL filter list disimpan."
                 },
             )
+        }
+
+        // Interactive per-site popup/redirect rules list
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Aturan situs (Popup & Redirect)",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = DanywhereColors.OnSurface.copy(alpha = 0.85f),
+                )
+                FlatPanel(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                ) {
+                    val blockedList = config.customBlockedDomains.sorted()
+                    val allowedList = config.customAllowedDomains.sorted()
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 8.dp),
+                    ) {
+                        if (blockedList.isEmpty() && allowedList.isEmpty()) {
+                            Text(
+                                text = "Belum ada situs yang disimpan dari dialog popup/redirect.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = DanywhereColors.OnSurfaceMuted,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                            )
+                        } else {
+                            blockedList.forEachIndexed { idx, host ->
+                                if (idx > 0) HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Text(
+                                        text = host,
+                                        style = MonoSmallStyle,
+                                        color = DanywhereColors.OnSurface,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Text(
+                                        text = "Ditolak",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = DanywhereColors.AuroraViolet,
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Hapus $host dari daftar tolak",
+                                        tint = DanywhereColors.OnSurfaceMuted,
+                                        modifier = Modifier
+                                            .size(20.dp)
+                                            .clickable {
+                                                onRemoveCustomBlocked(host)
+                                                feedbackError = false
+                                                feedbackMessage = "$host dihapus dari daftar tolak."
+                                            },
+                                    )
+                                }
+                            }
+                            allowedList.forEachIndexed { idx, host ->
+                                if (idx > 0 || blockedList.isNotEmpty()) {
+                                    HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Text(
+                                        text = host,
+                                        style = MonoSmallStyle,
+                                        color = DanywhereColors.OnSurface,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Text(
+                                        text = "Diizinkan",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = DanywhereColors.AuroraEmerald,
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Hapus $host dari daftar izin",
+                                        tint = DanywhereColors.OnSurfaceMuted,
+                                        modifier = Modifier
+                                            .size(20.dp)
+                                            .clickable {
+                                                onRemoveCustomAllowed(host)
+                                                feedbackError = false
+                                                feedbackMessage = "$host dihapus dari daftar izin."
+                                            },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         // Custom allowlist / whitelist

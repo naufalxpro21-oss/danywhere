@@ -14,9 +14,19 @@ import android.webkit.WebSettings
 import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -113,6 +123,8 @@ fun BrowserScreen(
     burnTrigger: Int = 0,
     adBlocker: AdBlockerEngine? = null,
     onOpenAdBlockSettings: () -> Unit = {},
+    onAlwaysAllowRedirectHost: (String) -> Unit = {},
+    onAlwaysBlockRedirectHost: (String) -> Unit = {},
     onDownloadCurrentPage: (String) -> Unit = {},
     onStreamsChanged: () -> Unit,
     onOpenStreamsSheet: () -> Unit,
@@ -128,10 +140,31 @@ fun BrowserScreen(
     var homeForwardUrl by remember { mutableStateOf<String?>(null) }
     var loadProgress by remember { mutableIntStateOf(0) }
     var adBlockedCount by remember { mutableIntStateOf(adBlocker?.blockedCount() ?: 0) }
-    var blockedRedirectNotice by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var pendingRedirectPrompt by remember { mutableStateOf<RedirectGuardVerdict.PromptUser?>(null) }
+    var shieldGlitchTick by remember { mutableIntStateOf(0) }
+    var shieldGlitchActive by remember { mutableStateOf(false) }
+    val shieldGlitchOffsetX = remember { Animatable(0f) }
+    val shieldGlitchAlpha = remember { Animatable(1f) }
     val allowedTempHosts = remember { mutableSetOf<String>() }
     val currentUrlRef = remember { AtomicReference<String?>(null) }
     val webViewRef = remember { AtomicReference<WebView?>(null) }
+    val swipeRefreshRef = remember { AtomicReference<SwipeRefreshLayout?>(null) }
+
+    LaunchedEffect(shieldGlitchTick) {
+        if (shieldGlitchTick == 0) return@LaunchedEffect
+        shieldGlitchActive = true
+        val offsets = listOf(-4f, 4f, -3f, 2.5f, -1.5f, 0f)
+        offsets.forEachIndexed { idx, dx ->
+            shieldGlitchOffsetX.animateTo(dx, animationSpec = tween(durationMillis = 42))
+            shieldGlitchAlpha.animateTo(
+                if (idx % 2 == 0) 0.55f else 1f,
+                animationSpec = tween(durationMillis = 36),
+            )
+        }
+        shieldGlitchAlpha.snapTo(1f)
+        shieldGlitchOffsetX.snapTo(0f)
+        shieldGlitchActive = false
+    }
     var webViewGeneration by remember { mutableIntStateOf(0) }
     var canGoBack by remember { mutableStateOf(false) }
     var canGoForward by remember { mutableStateOf(false) }
@@ -445,12 +478,26 @@ fun BrowserScreen(
                             }
                         }
                         if (adBlocker != null) {
+                            val shieldBorderColor = if (shieldGlitchActive) {
+                                DanywhereColors.AuroraEmerald
+                            } else {
+                                Color.White.copy(alpha = 0.12f)
+                            }
+                            val shieldBgColor = if (shieldGlitchActive) {
+                                DanywhereColors.AuroraEmerald.copy(alpha = 0.24f)
+                            } else {
+                                DanywhereColors.Surface.copy(alpha = 0.90f)
+                            }
                             Row(
                                 modifier = Modifier
+                                    .graphicsLayer {
+                                        translationX = shieldGlitchOffsetX.value
+                                        alpha = shieldGlitchAlpha.value
+                                    }
                                     .height(34.dp)
                                     .clip(RoundedCornerShape(10.dp))
-                                    .background(DanywhereColors.Surface.copy(alpha = 0.90f))
-                                    .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(10.dp))
+                                    .background(shieldBgColor)
+                                    .border(1.dp, shieldBorderColor, RoundedCornerShape(10.dp))
                                     .clickable(onClick = onOpenAdBlockSettings)
                                     .padding(horizontal = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -573,7 +620,15 @@ fun BrowserScreen(
                             .fillMaxSize()
                             .padding(bottom = 96.dp),
                         factory = { ctx ->
-                            WebView(ctx).apply {
+                            val swipeLayout = SwipeRefreshLayout(ctx).apply {
+                                layoutParams = ViewGroup.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                )
+                                setColorSchemeColors(DanywhereColors.AuroraCyan.toArgb())
+                                setProgressBackgroundColorSchemeColor(DanywhereColors.Surface.toArgb())
+                            }
+                            val webView = WebView(ctx).apply {
                                 layoutParams = ViewGroup.LayoutParams(
                                     ViewGroup.LayoutParams.MATCH_PARENT,
                                     ViewGroup.LayoutParams.MATCH_PARENT,
@@ -633,7 +688,7 @@ fun BrowserScreen(
                                                             ByteArrayInputStream(payload.body),
                                                         )
                                                     }
-                                                    if (reqUrl != null && StreamDetector.isCandidateMediaUrl(reqUrl)) {
+                                                    if (reqUrl != null && StreamDetector.isCandidateMediaRequest(reqUrl, request.requestHeaders ?: emptyMap())) {
                                                         val added = detector.inspect(
                                                             url = reqUrl,
                                                             requestHeaders = request.requestHeaders ?: emptyMap(),
@@ -694,16 +749,15 @@ fun BrowserScreen(
                                                                 parent.post { parent.loadUrl(target) }
                                                             }
                                                         }
-                                                        is RedirectGuardVerdict.BlockPopup -> {
+                                                        is RedirectGuardVerdict.BlockSilent -> {
                                                             parent.post {
                                                                 adBlockedCount = adBlocker?.blockedCount() ?: adBlockedCount
-                                                                blockedRedirectNotice = verdict.targetHost to verdict.targetUrl
+                                                                shieldGlitchTick += 1
                                                             }
                                                         }
-                                                        is RedirectGuardVerdict.BlockRedirect -> {
+                                                        is RedirectGuardVerdict.PromptUser -> {
                                                             parent.post {
-                                                                adBlockedCount = adBlocker?.blockedCount() ?: adBlockedCount
-                                                                blockedRedirectNotice = verdict.targetHost to verdict.targetUrl
+                                                                pendingRedirectPrompt = verdict
                                                             }
                                                         }
                                                     }
@@ -737,14 +791,13 @@ fun BrowserScreen(
                                             )
                                             when (verdict) {
                                                 RedirectGuardVerdict.Allow -> Unit
-                                                is RedirectGuardVerdict.BlockRedirect -> {
+                                                is RedirectGuardVerdict.BlockSilent -> {
                                                     adBlockedCount = adBlocker?.blockedCount() ?: adBlockedCount
-                                                    blockedRedirectNotice = verdict.targetHost to verdict.targetUrl
+                                                    shieldGlitchTick += 1
                                                     return true
                                                 }
-                                                is RedirectGuardVerdict.BlockPopup -> {
-                                                    adBlockedCount = adBlocker?.blockedCount() ?: adBlockedCount
-                                                    blockedRedirectNotice = verdict.targetHost to verdict.targetUrl
+                                                is RedirectGuardVerdict.PromptUser -> {
+                                                    pendingRedirectPrompt = verdict
                                                     return true
                                                 }
                                             }
@@ -780,7 +833,7 @@ fun BrowserScreen(
                                                 ByteArrayInputStream(payload.body),
                                             )
                                         }
-                                        if (reqUrl != null && StreamDetector.isCandidateMediaUrl(reqUrl)) {
+                                        if (reqUrl != null && StreamDetector.isCandidateMediaRequest(reqUrl, request.requestHeaders ?: emptyMap())) {
                                             val added = detector.inspect(
                                                 url = reqUrl,
                                                 requestHeaders = request.requestHeaders ?: emptyMap(),
@@ -860,6 +913,7 @@ fun BrowserScreen(
                                             }
                                         }
                                         loadProgress = 100
+                                        swipeRefreshRef.get()?.isRefreshing = false
                                         canGoBack = view?.canGoBack() == true || currentLoadedUrl != null
                                         canGoForward = view?.canGoForward() == true || (currentLoadedUrl == null && homeForwardUrl != null)
                                         runCatching { cm.flush() }
@@ -869,6 +923,7 @@ fun BrowserScreen(
                                         view: WebView?,
                                         detail: RenderProcessGoneDetail?,
                                     ): Boolean {
+                                        swipeRefreshRef.get()?.isRefreshing = false
                                         webViewRef.compareAndSet(view, null)
                                         webViewGeneration += 1
                                         return true
@@ -877,13 +932,29 @@ fun BrowserScreen(
                                 webViewRef.set(this)
                                 currentLoadedUrl?.let { loadUrl(it) }
                             }
+                            swipeLayout.addView(webView)
+                            swipeLayout.setOnChildScrollUpCallback { _, _ ->
+                                webView.canScrollVertically(-1)
+                            }
+                            swipeLayout.setOnRefreshListener {
+                                webView.reload()
+                            }
+                            swipeRefreshRef.set(swipeLayout)
+                            swipeLayout
                         },
-                        onRelease = { wv ->
-                            webViewRef.compareAndSet(wv, null)
-                            runCatching {
-                                wv.stopLoading()
-                                (wv.parent as? ViewGroup)?.removeView(wv)
-                                wv.destroy()
+                        onRelease = { swipeLayout ->
+                            swipeRefreshRef.compareAndSet(swipeLayout, null)
+                            val wv = (0 until swipeLayout.childCount)
+                                .map { swipeLayout.getChildAt(it) }
+                                .filterIsInstance<WebView>()
+                                .firstOrNull()
+                            if (wv != null) {
+                                webViewRef.compareAndSet(wv, null)
+                                runCatching {
+                                    wv.stopLoading()
+                                    swipeLayout.removeView(wv)
+                                    wv.destroy()
+                                }
                             }
                         },
                     )
@@ -891,56 +962,138 @@ fun BrowserScreen(
             }
         }
 
-        if (blockedRedirectNotice != null) {
-            val (blockedHost, blockedUrl) = blockedRedirectNotice!!
-            Row(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .navigationBarsPadding()
-                    .padding(bottom = if (detectedStreams.isNotEmpty() || parsedCurrentPage != null) 148.dp else 92.dp, start = 16.dp, end = 16.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(DanywhereColors.SurfaceGlass.copy(alpha = 0.96f))
-                    .border(1.dp, DanywhereColors.AuroraViolet.copy(alpha = 0.5f), RoundedCornerShape(14.dp))
-                    .padding(horizontal = 12.dp, vertical = 9.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Shield,
-                    contentDescription = null,
-                    tint = DanywhereColors.AuroraViolet,
-                    modifier = Modifier.size(18.dp),
-                )
-                Text(
-                    text = "Redirect ke $blockedHost diblokir",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = DanywhereColors.OnSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                Text(
-                    text = "Izinkan",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = DanywhereColors.AuroraCyan,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable {
-                            allowedTempHosts.add(blockedHost)
-                            blockedRedirectNotice = null
-                            webViewRef.get()?.loadUrl(blockedUrl)
+        pendingRedirectPrompt?.let { prompt ->
+            var alwaysAllow by remember(prompt) { mutableStateOf(false) }
+            var alwaysBlock by remember(prompt) { mutableStateOf(false) }
+            AlertDialog(
+                onDismissRequest = { pendingRedirectPrompt = null },
+                containerColor = DanywhereColors.Surface,
+                titleContentColor = DanywhereColors.OnSurface,
+                textContentColor = DanywhereColors.OnSurfaceMuted,
+                title = {
+                    Text(
+                        text = "Buka popup?",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            text = prompt.targetHost,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = DanywhereColors.OnSurface,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        Text(
+                            text = prompt.targetUrl,
+                            style = MonoSmallStyle,
+                            color = DanywhereColors.OnSurfaceMuted,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable {
+                                    val next = !alwaysAllow
+                                    alwaysAllow = next
+                                    if (next) alwaysBlock = false
+                                }
+                                .padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Checkbox(
+                                checked = alwaysAllow,
+                                onCheckedChange = { checked ->
+                                    alwaysAllow = checked
+                                    if (checked) alwaysBlock = false
+                                },
+                                colors = CheckboxDefaults.colors(
+                                    checkedColor = DanywhereColors.AuroraEmerald,
+                                    uncheckedColor = DanywhereColors.OnSurfaceMuted,
+                                ),
+                            )
+                            Text(
+                                text = "Selalu izinkan situs ini",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = DanywhereColors.OnSurface,
+                            )
                         }
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                )
-                Icon(
-                    imageVector = Icons.Rounded.Close,
-                    contentDescription = "Tutup",
-                    tint = DanywhereColors.OnSurfaceMuted,
-                    modifier = Modifier
-                        .size(16.dp)
-                        .clickable { blockedRedirectNotice = null },
-                )
-            }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable {
+                                    val next = !alwaysBlock
+                                    alwaysBlock = next
+                                    if (next) alwaysAllow = false
+                                }
+                                .padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Checkbox(
+                                checked = alwaysBlock,
+                                onCheckedChange = { checked ->
+                                    alwaysBlock = checked
+                                    if (checked) alwaysAllow = false
+                                },
+                                colors = CheckboxDefaults.colors(
+                                    checkedColor = DanywhereColors.AuroraViolet,
+                                    uncheckedColor = DanywhereColors.OnSurfaceMuted,
+                                ),
+                            )
+                            Text(
+                                text = "Selalu tolak situs ini",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = DanywhereColors.OnSurface,
+                            )
+                        }
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = {
+                            if (alwaysBlock) {
+                                onAlwaysBlockRedirectHost(prompt.targetHost)
+                                adBlocker?.recordBlocked()
+                                adBlockedCount = adBlocker?.blockedCount() ?: (adBlockedCount + 1)
+                                shieldGlitchTick += 1
+                            }
+                            pendingRedirectPrompt = null
+                        },
+                    ) {
+                        Text(text = "Batal", color = DanywhereColors.OnSurfaceMuted)
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            when {
+                                alwaysBlock -> {
+                                    onAlwaysBlockRedirectHost(prompt.targetHost)
+                                    adBlocker?.recordBlocked()
+                                    adBlockedCount = adBlocker?.blockedCount() ?: (adBlockedCount + 1)
+                                    shieldGlitchTick += 1
+                                }
+                                alwaysAllow -> {
+                                    onAlwaysAllowRedirectHost(prompt.targetHost)
+                                    allowedTempHosts.add(prompt.targetHost)
+                                    webViewRef.get()?.loadUrl(prompt.targetUrl)
+                                }
+                                else -> {
+                                    allowedTempHosts.add(prompt.targetHost)
+                                    webViewRef.get()?.loadUrl(prompt.targetUrl)
+                                }
+                            }
+                            pendingRedirectPrompt = null
+                        },
+                    ) {
+                        Text(text = "Oke", color = DanywhereColors.AuroraCyan)
+                    }
+                },
+            )
         }
         if (detectedStreams.isNotEmpty()) {
             val lead = detectedStreams.first()

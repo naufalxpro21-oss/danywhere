@@ -101,6 +101,7 @@ class AdBlockerEngineTest {
     fun evaluatesStrictCrossDomainRedirectGuardWithGestureAndHitTest() {
         val engine = AdBlockerEngine(AdBlockConfig())
 
+        // Auto-redirect cross-domain without gesture -> prompt user (Stargon-style)
         val autoVerdict = WebViewNavigationHelper.evaluateRedirectGuard(
             targetUrl = "https://spam-target.xyz/offer",
             currentPageUrl = "https://stream.example.com/watch",
@@ -110,8 +111,9 @@ class AdBlockerEngineTest {
             isPopupWindow = false,
             adBlocker = engine,
         )
-        assertTrue(autoVerdict is RedirectGuardVerdict.BlockRedirect)
+        assertTrue(autoVerdict is RedirectGuardVerdict.PromptUser)
 
+        // Overlay click (gesture=true but hitTest is not anchor) -> prompt user
         val overlayVerdict = WebViewNavigationHelper.evaluateRedirectGuard(
             targetUrl = "https://spam-target.xyz/offer",
             currentPageUrl = "https://stream.example.com/watch",
@@ -121,8 +123,24 @@ class AdBlockerEngineTest {
             isPopupWindow = false,
             adBlocker = engine,
         )
-        assertTrue(overlayVerdict is RedirectGuardVerdict.BlockRedirect)
+        assertTrue(overlayVerdict is RedirectGuardVerdict.PromptUser)
 
+        // Permanent user deny ("Selalu tolak situs ini") -> block silently
+        val deniedEngine = AdBlockerEngine(
+            AdBlockConfig(customBlockedDomains = setOf("spam-target.xyz")),
+        )
+        val deniedVerdict = WebViewNavigationHelper.evaluateRedirectGuard(
+            targetUrl = "https://spam-target.xyz/offer",
+            currentPageUrl = "https://stream.example.com/watch",
+            hasGesture = true,
+            hitTestType = WebViewNavigationHelper.HIT_SRC_ANCHOR_TYPE,
+            hitTestExtra = "https://spam-target.xyz/offer",
+            isPopupWindow = true,
+            adBlocker = deniedEngine,
+        )
+        assertTrue(deniedVerdict is RedirectGuardVerdict.BlockSilent)
+
+        // Genuine anchor click pointing to target domain -> allow
         val anchorVerdict = WebViewNavigationHelper.evaluateRedirectGuard(
             targetUrl = "https://partner.example.org/info",
             currentPageUrl = "https://stream.example.com/watch",
@@ -134,6 +152,7 @@ class AdBlockerEngineTest {
         )
         assertEquals(RedirectGuardVerdict.Allow, anchorVerdict)
 
+        // Temporary user allow or permanent whitelist -> allow
         val tempAllowVerdict = WebViewNavigationHelper.evaluateRedirectGuard(
             targetUrl = "https://spam-target.xyz/offer",
             currentPageUrl = "https://stream.example.com/watch",

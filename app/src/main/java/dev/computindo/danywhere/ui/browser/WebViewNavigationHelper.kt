@@ -14,8 +14,8 @@ sealed interface NavigationAction {
 
 sealed interface RedirectGuardVerdict {
     data object Allow : RedirectGuardVerdict
-    data class BlockRedirect(val targetHost: String, val targetUrl: String) : RedirectGuardVerdict
-    data class BlockPopup(val targetHost: String, val targetUrl: String) : RedirectGuardVerdict
+    data class BlockSilent(val targetHost: String, val targetUrl: String, val isPopupWindow: Boolean = false) : RedirectGuardVerdict
+    data class PromptUser(val targetHost: String, val targetUrl: String, val isPopupWindow: Boolean = false) : RedirectGuardVerdict
 }
 
 /**
@@ -85,20 +85,24 @@ object WebViewNavigationHelper {
         val cfg = adBlocker.currentConfig()
         if (!cfg.enabled) return RedirectGuardVerdict.Allow
 
-        // Explicit whitelist / session override ("Izinkan") always wins
-        if (allowedTempHosts.any { h -> targetHost == h || targetHost.endsWith(".$h") }) {
+        // Explicit whitelist / session override always wins
+        if (allowedTempHosts.any { h -> targetHost == h || targetHost.endsWith(".$h") } ||
+            cfg.customAllowedDomains.any { h -> targetHost == h || targetHost.endsWith(".$h") }
+        ) {
             return RedirectGuardVerdict.Allow
         }
         val mode = cfg.resolveModeForHost(currentHost)
         if (mode == AdBlockMode.NONE) return RedirectGuardVerdict.Allow
 
-        // Known ad/popup/document rules block regardless of gesture
+        // Permanent user deny ("Selalu tolak situs ini") blocks silently with glitch shield
+        if (cfg.customBlockedDomains.any { h -> targetHost == h || targetHost.endsWith(".$h") }) {
+            adBlocker.recordBlocked()
+            return RedirectGuardVerdict.BlockSilent(targetHost, targetUrl, isPopupWindow)
+        }
+
+        // Known ad/popup/document rules from filter lists block silently without dialog fatigue
         if (adBlocker.shouldBlockPopupNavigation(targetUrl, currentPageUrl, isPopupWindow)) {
-            return if (isPopupWindow) {
-                RedirectGuardVerdict.BlockPopup(targetHost, targetUrl)
-            } else {
-                RedirectGuardVerdict.BlockRedirect(targetHost, targetUrl)
-            }
+            return RedirectGuardVerdict.BlockSilent(targetHost, targetUrl, isPopupWindow)
         }
 
         // Strict cross-domain guard runs in OPTIMAL & COMPLETE modes when enabled
@@ -120,21 +124,18 @@ object WebViewNavigationHelper {
             return if (hasGesture && hitMatchesTarget) {
                 RedirectGuardVerdict.Allow
             } else {
-                adBlocker.recordBlocked()
-                RedirectGuardVerdict.BlockPopup(targetHost, targetUrl)
+                RedirectGuardVerdict.PromptUser(targetHost, targetUrl, isPopupWindow = true)
             }
         }
 
-        // Main-frame cross-domain auto-redirect without user gesture -> block
+        // Main-frame cross-domain auto-redirect without user gesture -> prompt user (Stargon-style)
         if (!hasGesture) {
-            adBlocker.recordBlocked()
-            return RedirectGuardVerdict.BlockRedirect(targetHost, targetUrl)
+            return RedirectGuardVerdict.PromptUser(targetHost, targetUrl, isPopupWindow = false)
         }
 
-        // User gesture happened on a non-anchor (e.g. invisible overlay / video player) redirecting cross-domain -> block
+        // User gesture happened on a non-anchor (e.g. invisible overlay / video player) redirecting cross-domain -> prompt user
         if (!hitMatchesTarget) {
-            adBlocker.recordBlocked()
-            return RedirectGuardVerdict.BlockRedirect(targetHost, targetUrl)
+            return RedirectGuardVerdict.PromptUser(targetHost, targetUrl, isPopupWindow = false)
         }
 
         return RedirectGuardVerdict.Allow

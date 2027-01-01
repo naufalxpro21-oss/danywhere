@@ -1021,6 +1021,14 @@ private fun DanywhereRoot(
                             onSaveCustomAllowed = { raw ->
                                 scope.launch { app.settingsRepository.setAdBlockCustomAllowed(raw) }
                             },
+                            onRemoveCustomBlocked = { host ->
+                                val next = (adBlockConfig.customBlockedDomains - host).sorted().joinToString("\n")
+                                scope.launch { app.settingsRepository.setAdBlockCustomBlocked(next) }
+                            },
+                            onRemoveCustomAllowed = { host ->
+                                val next = (adBlockConfig.customAllowedDomains - host).sorted().joinToString("\n")
+                                scope.launch { app.settingsRepository.setAdBlockCustomAllowed(next) }
+                            },
                             onImportUbolJson = { rawJson ->
                                 runCatching {
                                     val parsedCfg = AdBlockConfig.parseUbolSettingsJson(rawJson, adBlockConfig)
@@ -1112,6 +1120,28 @@ private fun DanywhereRoot(
                                 burnTrigger = browserBurnTrigger,
                                 adBlocker = app.adBlockerEngine,
                                 onOpenAdBlockSettings = { showAdBlockSettings = true },
+                                onAlwaysAllowRedirectHost = { host ->
+                                    val norm = AdBlockConfig.normalizeHost(host)
+                                    if (norm != null) {
+                                        val nextAllowed = (adBlockConfig.customAllowedDomains + norm).sorted().joinToString("\n")
+                                        val nextBlocked = (adBlockConfig.customBlockedDomains - norm).sorted().joinToString("\n")
+                                        scope.launch {
+                                            app.settingsRepository.setAdBlockCustomAllowed(nextAllowed)
+                                            app.settingsRepository.setAdBlockCustomBlocked(nextBlocked)
+                                        }
+                                    }
+                                },
+                                onAlwaysBlockRedirectHost = { host ->
+                                    val norm = AdBlockConfig.normalizeHost(host)
+                                    if (norm != null) {
+                                        val nextBlocked = (adBlockConfig.customBlockedDomains + norm).sorted().joinToString("\n")
+                                        val nextAllowed = (adBlockConfig.customAllowedDomains - norm).sorted().joinToString("\n")
+                                        scope.launch {
+                                            app.settingsRepository.setAdBlockCustomBlocked(nextBlocked)
+                                            app.settingsRepository.setAdBlockCustomAllowed(nextAllowed)
+                                        }
+                                    }
+                                },
                                 onDownloadCurrentPage = { pageUrl ->
                                     selectedRoute = "home"
                                     homeLinkText = pageUrl

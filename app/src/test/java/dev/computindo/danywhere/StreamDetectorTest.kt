@@ -99,4 +99,35 @@ class StreamDetectorTest {
         assertEquals("Updated Video Title", after.pageTitle)
         assertEquals("https://cdn.example.com/thumb2.jpg", after.thumbnailUrl)
     }
+
+    @Test
+    fun detectsExtensionlessVideoStreamFromRequestHeaders() {
+        val detector = StreamDetector()
+        val url = "https://mp4-01.overfetch.video/s/_X7fKRa6VctFZt8ToKZAEA/1798835164/i/N5nRXeKYqK-0M1dPQr71i"
+        val headers = mapOf(
+            "User-Agent" to "Mozilla/5.0",
+            "Accept" to "video/webm,video/ogg,video/*;q=0.9,application/ogg;q=0.7,audio/*;q=0.6,*/*;q=0.5",
+            "Sec-Fetch-Dest" to "video",
+            "Range" to "bytes=0-",
+            "Referer" to "https://xapd.online/",
+        )
+
+        assertTrue(StreamDetector.isCandidateMediaRequest(url, headers))
+        val stream = detector.inspect(url = url, requestHeaders = headers)
+        assertNotNull(stream)
+        assertFalse(stream!!.isHls)
+        assertEquals("MP4", stream.qualityHint)
+        assertEquals("https://xapd.online/", stream.headers["Referer"])
+        assertEquals("Mozilla/5.0", stream.headers["User-Agent"])
+        assertFalse(stream.headers.keys.any { it.startsWith("sec-", ignoreCase = true) })
+        assertFalse(stream.headers.keys.any { it.equals("range", ignoreCase = true) })
+
+        // Static assets must still be rejected even with video Accept header
+        assertFalse(
+            StreamDetector.isCandidateMediaRequest(
+                "https://cdn.example.com/poster.jpg",
+                mapOf("Accept" to "video/*"),
+            ),
+        )
+    }
 }

@@ -52,7 +52,7 @@ class StreamDetector {
         thumbnailUrl: String? = null,
         pageHost: String? = null,
     ): DetectedStream? {
-        if (!isCandidateMediaUrl(url)) return null
+        if (!isCandidateMediaRequest(url, requestHeaders)) return null
 
         val canonical = canonicalKey(url)
         val mergedHeaders = linkedMapOf<String, String>()
@@ -69,7 +69,9 @@ class StreamDetector {
             mergedHeaders["Cookie"] = cookieHeader
         }
 
-        val isHls = url.contains(".m3u8", ignoreCase = true)
+        val acceptHeader = headerValue(requestHeaders, "accept")?.lowercase().orEmpty()
+        val isHls = url.contains(".m3u8", ignoreCase = true) ||
+            acceptHeader.contains("mpegurl")
         val host = runCatching { URI(url).host.orEmpty() }.getOrDefault("")
         val quality = extractQualityHint(url)
         val resolvedPageHost = pageHost?.takeIf { it.isNotBlank() }
@@ -170,6 +172,28 @@ class StreamDetector {
                 url.contains(".mp4?", ignoreCase = true)
         }
 
+        /**
+         * Detects both extension-based streams (`.m3u8`/`.mp4`) and extensionless CDN video streams
+         * via browser request headers (`Sec-Fetch-Dest: video`/`audio` or `Accept: video/*`/`mpegurl`).
+         */
+        fun isCandidateMediaRequest(url: String, requestHeaders: Map<String, String> = emptyMap()): Boolean {
+            if (isCandidateMediaUrl(url)) return true
+            if (!url.startsWith("http://", ignoreCase = true) && !url.startsWith("https://", ignoreCase = true)) {
+                return false
+            }
+            val pathOnly = url.substringBefore('?').substringBefore('#').lowercase()
+            if (IGNORED_EXTENSIONS.any { pathOnly.endsWith(it) }) return false
+            val secFetchDest = headerValue(requestHeaders, "sec-fetch-dest")?.lowercase().orEmpty()
+            if (secFetchDest == "video" || secFetchDest == "audio") return true
+            val accept = headerValue(requestHeaders, "accept")?.lowercase().orEmpty()
+            return accept.contains("video/") ||
+                accept.contains("application/vnd.apple.mpegurl") ||
+                accept.contains("application/x-mpegurl")
+        }
+
+        private fun headerValue(headers: Map<String, String>, key: String): String? =
+            headers.entries.firstOrNull { it.key.equals(key, ignoreCase = true) }?.value?.trim()
+
         fun canonicalKey(url: String): String {
             // Deduplicate by scheme + host + path so token refreshes don't spam duplicates.
             return runCatching {
@@ -180,7 +204,13 @@ class StreamDetector {
 
         private fun extractQualityHint(url: String): String {
             val match = QUALITY_REGEX.find(url)?.groupValues?.getOrNull(1)
-            return if (match != null) "${match}p" else if (url.contains(".m3u8", ignoreCase = true)) "HLS" else "MP4"
+            val low = url.lowercase()
+            return when {
+                match != null -> "${match}p"
+                low.contains(".m3u8") -> "HLS"
+                low.contains("mp4") -> "MP4"
+                else -> "VIDEO"
+            }
         }
     }
 }
