@@ -174,7 +174,7 @@ class StreamDetector {
 
         /**
          * Detects both extension-based streams (`.m3u8`/`.mp4`) and extensionless CDN video streams
-         * via browser request headers (`Sec-Fetch-Dest: video`/`audio` or `Accept: video/*`/`mpegurl`).
+         * via browser request headers (`Sec-Fetch-Dest: video`/`audio` or `Accept: video/any`/`mpegurl`).
          */
         fun isCandidateMediaRequest(url: String, requestHeaders: Map<String, String> = emptyMap()): Boolean {
             if (isCandidateMediaUrl(url)) return true
