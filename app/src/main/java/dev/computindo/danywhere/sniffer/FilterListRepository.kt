@@ -49,6 +49,7 @@ class FilterListRepository(
             val file = listFile(src.id)
             if (file.exists() && file.length() > 0L) {
                 runCatching {
+                    builder.beginList(src.id)
                     file.bufferedReader(Charsets.UTF_8).use { reader ->
                         builder.parseAll(reader.lineSequence())
                     }
@@ -60,6 +61,7 @@ class FilterListRepository(
             val file = customFile(url)
             if (file.exists() && file.length() > 0L) {
                 runCatching {
+                    builder.beginList("custom_${url.hashCode().toUInt().toString(16)}")
                     file.bufferedReader(Charsets.UTF_8).use { reader ->
                         builder.parseAll(reader.lineSequence())
                     }
@@ -94,16 +96,20 @@ class FilterListRepository(
         val failed = ArrayList<String>()
         val builder = FilterRuleParser.Builder()
         var loadedCount = 0
+        var downloadedCount = 0
 
         for (src in OFFICIAL_LISTS) {
             if (src.id !in enabledIds) continue
             val file = listFile(src.id)
             val downloaded = downloadToFile(src.url, file)
-            if (!downloaded) {
+            if (downloaded) {
+                downloadedCount++
+            } else {
                 failed.add(src.id)
             }
             if (file.exists() && file.length() > 0L) {
                 runCatching {
+                    builder.beginList(src.id)
                     file.bufferedReader(Charsets.UTF_8).use { reader ->
                         builder.parseAll(reader.lineSequence())
                     }
@@ -121,11 +127,14 @@ class FilterListRepository(
             }
             val file = customFile(url)
             val downloaded = downloadToFile(url, file)
-            if (!downloaded) {
+            if (downloaded) {
+                downloadedCount++
+            } else {
                 failed.add(url)
             }
             if (file.exists() && file.length() > 0L) {
                 runCatching {
+                    builder.beginList("custom_${url.hashCode().toUInt().toString(16)}")
                     file.bufferedReader(Charsets.UTF_8).use { reader ->
                         builder.parseAll(reader.lineSequence())
                     }
@@ -135,10 +144,11 @@ class FilterListRepository(
         }
 
         val now = System.currentTimeMillis()
-        if (loadedCount > 0) writeMetaTimestamp(now)
+        val updatedTimestamp = downloadedCount > 0 && failed.isEmpty()
+        if (updatedTimestamp) writeMetaTimestamp(now)
         val compiled = builder.build()
         compiled to FilterListStatus(
-            lastUpdatedMs = if (loadedCount > 0) now else readMetaTimestamp(),
+            lastUpdatedMs = if (updatedTimestamp) now else readMetaTimestamp(),
             stats = compiled.stats,
             loadedListCount = loadedCount,
             failedListIds = failed,

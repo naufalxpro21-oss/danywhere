@@ -354,15 +354,18 @@ class AdBlockerEngine(
             .replace("\r", "")
         return """
             (function(){
-              var id='danywhere-adblock-css';
+              var id='danywhere-adblock-domain-css';
               function apply(){
-                if(document.getElementById(id))return;
                 var target=document.head||document.documentElement;
                 if(!target)return;
-                var s=document.createElement('style');
-                s.id=id;
-                s.textContent='$escapedCss';
-                target.appendChild(s);
+                var s=document.getElementById(id);
+                if(!s){
+                  s=document.createElement('style');
+                  s.id=id;
+                  target.appendChild(s);
+                }
+                var css='$escapedCss';
+                if(s.textContent!==css)s.textContent=css;
               }
               apply();
               if(!window.__daCosmeticObserver){
@@ -445,13 +448,17 @@ class AdBlockerEngine(
 
               ${if (includeCosmetic) """
               function injectCss(){
-                if(document.getElementById('danywhere-adblock-css'))return;
+                var id='danywhere-adblock-global-css';
                 var target=document.head||document.documentElement;
                 if(!target)return;
-                var s=document.createElement('style');
-                s.id='danywhere-adblock-css';
-                s.textContent='$escapedCss';
-                target.appendChild(s);
+                var s=document.getElementById(id);
+                if(!s){
+                  s=document.createElement('style');
+                  s.id=id;
+                  target.appendChild(s);
+                }
+                var css='$escapedCss';
+                if(s.textContent!==css)s.textContent=css;
               }
               function neutralizeOverlays(){
                 var nodes=document.querySelectorAll('div,a,section,aside');

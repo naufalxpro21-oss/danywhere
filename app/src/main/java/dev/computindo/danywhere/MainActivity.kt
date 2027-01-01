@@ -74,6 +74,7 @@ import dev.computindo.danywhere.download.platform.CarouselMediaItem
 import dev.computindo.danywhere.download.platform.CarouselResult
 import dev.computindo.danywhere.download.platform.InstagramApiClient
 import dev.computindo.danywhere.download.platform.InstagramWebViewExtractor
+import dev.computindo.danywhere.download.platform.TikTokWebViewExtractor
 import dev.computindo.danywhere.sniffer.AdBlockConfig
 import dev.computindo.danywhere.sniffer.AdBlockMode
 import dev.computindo.danywhere.sniffer.FilterListRepository
@@ -106,6 +107,7 @@ import dev.computindo.danywhere.ui.settings.AdBlockerSettingsScreen
 import dev.computindo.danywhere.ui.settings.ConnectedAccountState
 import dev.computindo.danywhere.ui.settings.SettingsScreen
 import dev.computindo.danywhere.ui.share.ShareSheet
+import dev.computindo.danywhere.ui.theme.DanywhereColors
 import dev.computindo.danywhere.ui.theme.DanywhereTheme
 import dev.computindo.danywhere.ui.transcribe.TranscribeProgressScreen
 import dev.computindo.danywhere.ui.transcribe.TranscriptResultScreen
@@ -223,6 +225,7 @@ private fun DanywhereRoot(
     var filterListStatus by remember { mutableStateOf(app.adBlockerEngine.currentFilterStatus()) }
     var isRefreshingFilterLists by remember { mutableStateOf(false) }
     var adBlockCounterTick by remember { mutableIntStateOf(0) }
+    var filterScriptVersion by remember { mutableIntStateOf(0) }
 
     BackHandler(enabled = selectedRoute != "home") {
         selectedRoute = "home"
@@ -349,6 +352,7 @@ private fun DanywhereRoot(
 
     LaunchedEffect(adBlockConfig) {
         app.adBlockerEngine.updateConfig(adBlockConfig)
+        filterScriptVersion += 1
     }
 
     LaunchedEffect(adBlockConfig.enabledFilterListIds, adBlockConfig.customFilterListUrls) {
@@ -358,6 +362,7 @@ private fun DanywhereRoot(
         )
         app.adBlockerEngine.updateFilterSet(cached, status)
         filterListStatus = status
+        filterScriptVersion += 1
         if (adBlockConfig.enabled) {
             val refreshed = app.filterListRepository.refreshIfStale(
                 enabledIds = adBlockConfig.enabledFilterListIds,
@@ -366,6 +371,7 @@ private fun DanywhereRoot(
             if (refreshed != null) {
                 app.adBlockerEngine.updateFilterSet(refreshed.first, refreshed.second)
                 filterListStatus = refreshed.second
+                filterScriptVersion += 1
             }
         }
     }
@@ -518,7 +524,11 @@ private fun DanywhereRoot(
             fetchErrorText = null
             fetchStatusText = "Lagi ambil info media dari ${parsed.platform.displayName}..."
             val cookieHeader = CookieExporter.exportCookieHeaderForPlatform(parsed.platform)
-            val igUserAgent = if (parsed.platform == Platform.INSTAGRAM) CookieExporter.defaultUserAgent(context) else null
+            val platformUserAgent = if (parsed.platform == Platform.INSTAGRAM || parsed.platform == Platform.TIKTOK) {
+                CookieExporter.sanitizedUserAgent(context)
+            } else {
+                null
+            }
             try {
                 if (parsed.platform == Platform.THREADS) {
                     val videoAttempt = runCatching {
@@ -554,19 +564,51 @@ private fun DanywhereRoot(
                     app.ytDlpEngine.fetchMetadata(
                         parsed = parsed,
                         cookieFile = cookieFile,
-                        userAgent = igUserAgent,
+                        userAgent = platformUserAgent,
                         cookieHeader = cookieHeader,
                     )
                 }
                 pendingMetadata = meta
             } catch (e: LoginRequiredException) {
                 val hasActiveSession = CookieExporter.hasSessionCookie(e.platform)
+                if (e.platform == Platform.TIKTOK) {
+                    val wvMedia = runCatching {
+                        TikTokWebViewExtractor.extract(context, parsed.url)
+                    }.getOrNull()
+                    wvMedia?.toCarouselResult(parsed.url)?.let { carousel ->
+                        pendingCarousel = carousel
+                        return@launch
+                    }
+                    wvMedia?.toVideoPair(parsed.url)?.let { (directUrl, meta) ->
+                        val headers = buildMap {
+                            putAll(wvMedia.headers)
+                            if (none { it.key.equals("cookie", ignoreCase = true) } && !cookieHeader.isNullOrBlank()) {
+                                put("Cookie", cookieHeader)
+                            }
+                            if (none { it.key.equals("user-agent", ignoreCase = true) } && !platformUserAgent.isNullOrBlank()) {
+                                put("User-Agent", platformUserAgent)
+                            }
+                            if (none { it.key.equals("referer", ignoreCase = true) }) {
+                                put("Referer", TikTokWebViewExtractor.REFERER)
+                            }
+                        }
+                        pendingSaveRequest = PendingSaveRequest.Stream(
+                            streamUrl = directUrl,
+                            headers = headers,
+                            isHls = directUrl.contains(".m3u8", ignoreCase = true),
+                            suggestedName = meta.title,
+                            platformLabel = "TikTok",
+                            thumbnailUrl = meta.thumbnailUrl,
+                        )
+                        return@launch
+                    }
+                }
                 if (e.platform == Platform.INSTAGRAM) {
                     val apiAttempt = runCatching {
                         val json = if (InstagramApiClient.extractShortcode(parsed.url) != null) {
-                            InstagramApiClient.fetchMediaInfoJson(parsed.url, cookieHeader, igUserAgent)
+                            InstagramApiClient.fetchMediaInfoJson(parsed.url, cookieHeader, platformUserAgent)
                         } else {
-                            InstagramApiClient.fetchStoryOrHighlightJson(parsed.url, cookieHeader, igUserAgent)
+                            InstagramApiClient.fetchStoryOrHighlightJson(parsed.url, cookieHeader, platformUserAgent)
                         }
                         if (json == null) null
                         else InstagramApiClient.parseVideoMetadataFromApiJson(parsed.url, json) to
@@ -577,7 +619,7 @@ private fun DanywhereRoot(
                         val (directUrl, meta) = pair.first!!
                         val headers = buildMap {
                             if (!cookieHeader.isNullOrBlank()) put("Cookie", cookieHeader)
-                            if (!igUserAgent.isNullOrBlank()) put("User-Agent", igUserAgent)
+                            if (!platformUserAgent.isNullOrBlank()) put("User-Agent", platformUserAgent)
                             put("Referer", "https://www.instagram.com/")
                         }
                         pendingSaveRequest = PendingSaveRequest.Stream(
@@ -602,7 +644,7 @@ private fun DanywhereRoot(
                     wvMedia?.toVideoPair(parsed.url)?.let { (directUrl, meta) ->
                         val headers = buildMap {
                             if (!cookieHeader.isNullOrBlank()) put("Cookie", cookieHeader)
-                            if (!igUserAgent.isNullOrBlank()) put("User-Agent", igUserAgent)
+                            if (!platformUserAgent.isNullOrBlank()) put("User-Agent", platformUserAgent)
                             put("Referer", "https://www.instagram.com/")
                         }
                         pendingSaveRequest = PendingSaveRequest.Stream(
@@ -637,13 +679,45 @@ private fun DanywhereRoot(
                 }
             } catch (t: Throwable) {
                 val rawMsg = t.message.orEmpty()
+                if (parsed.platform == Platform.TIKTOK) {
+                    val wvMedia = runCatching {
+                        TikTokWebViewExtractor.extract(context, parsed.url)
+                    }.getOrNull()
+                    wvMedia?.toCarouselResult(parsed.url)?.let { fallbackCarousel ->
+                        pendingCarousel = fallbackCarousel
+                        return@launch
+                    }
+                    wvMedia?.toVideoPair(parsed.url)?.let { (directUrl, meta) ->
+                        val headers = buildMap {
+                            putAll(wvMedia.headers)
+                            if (none { it.key.equals("cookie", ignoreCase = true) } && !cookieHeader.isNullOrBlank()) {
+                                put("Cookie", cookieHeader)
+                            }
+                            if (none { it.key.equals("user-agent", ignoreCase = true) } && !platformUserAgent.isNullOrBlank()) {
+                                put("User-Agent", platformUserAgent)
+                            }
+                            if (none { it.key.equals("referer", ignoreCase = true) }) {
+                                put("Referer", TikTokWebViewExtractor.REFERER)
+                            }
+                        }
+                        pendingSaveRequest = PendingSaveRequest.Stream(
+                            streamUrl = directUrl,
+                            headers = headers,
+                            isHls = directUrl.contains(".m3u8", ignoreCase = true),
+                            suggestedName = meta.title,
+                            platformLabel = "TikTok",
+                            thumbnailUrl = meta.thumbnailUrl,
+                        )
+                        return@launch
+                    }
+                }
                 if (YtDlpEngine.isPhotoOnlyMessage(rawMsg) || parsed.platform in listOf(Platform.X, Platform.INSTAGRAM, Platform.PINTEREST)) {
                     val carouselAttempt = runCatching {
                         app.carouselExtractor.extractPhotos(
                             url = parsed.url,
                             platform = parsed.platform,
                             cookieHeader = cookieHeader,
-                            userAgent = igUserAgent,
+                            userAgent = platformUserAgent,
                         )
                     }
                     val carousel = carouselAttempt.getOrNull()
@@ -662,7 +736,7 @@ private fun DanywhereRoot(
                         wvMedia?.toVideoPair(parsed.url)?.let { (directUrl, meta) ->
                             val headers = buildMap {
                                 if (!cookieHeader.isNullOrBlank()) put("Cookie", cookieHeader)
-                                if (!igUserAgent.isNullOrBlank()) put("User-Agent", igUserAgent)
+                                if (!platformUserAgent.isNullOrBlank()) put("User-Agent", platformUserAgent)
                                 put("Referer", "https://www.instagram.com/")
                             }
                             pendingSaveRequest = PendingSaveRequest.Stream(
@@ -971,85 +1045,6 @@ private fun DanywhereRoot(
                         )
                     }
 
-                    showAdBlockSettings -> {
-                        AdBlockerSettingsScreen(
-                            config = adBlockConfig,
-                            blockedCount = app.adBlockerEngine.blockedCount().also { _ -> adBlockCounterTick },
-                            filterStatus = filterListStatus,
-                            isRefreshingFilters = isRefreshingFilterLists,
-                            onToggleEnabled = { enabled ->
-                                scope.launch { app.settingsRepository.setAdBlockEnabled(enabled) }
-                            },
-                            onSelectDefaultMode = { mode ->
-                                scope.launch { app.settingsRepository.setAdBlockDefaultMode(mode.key) }
-                            },
-                            onToggleCosmetic = { enabled ->
-                                scope.launch { app.settingsRepository.setAdBlockCosmeticFiltering(enabled) }
-                            },
-                            onToggleBlockPopups = { enabled ->
-                                scope.launch { app.settingsRepository.setAdBlockBlockPopups(enabled) }
-                            },
-                            onToggleStrictRedirect = { enabled ->
-                                scope.launch { app.settingsRepository.setAdBlockStrictRedirectGuard(enabled) }
-                            },
-                            onToggleBlockThirdPartyCookies = { enabled ->
-                                scope.launch { app.settingsRepository.setAdBlockBlockThirdPartyCookies(enabled) }
-                            },
-                            onToggleFilterList = { listId, enabled ->
-                                val next = adBlockConfig.enabledFilterListIds.toMutableSet()
-                                if (enabled) next.add(listId) else next.remove(listId)
-                                scope.launch { app.settingsRepository.setAdBlockFilterListIds(next.sorted().joinToString(",")) }
-                            },
-                            onSaveCustomFilterUrls = { raw ->
-                                scope.launch { app.settingsRepository.setAdBlockCustomFilterUrls(raw) }
-                            },
-                            onRefreshFilterLists = {
-                                scope.launch {
-                                    isRefreshingFilterLists = true
-                                    val (compiled, status) = app.filterListRepository.refreshNow(
-                                        enabledIds = adBlockConfig.enabledFilterListIds,
-                                        customUrls = adBlockConfig.customFilterListUrls,
-                                    )
-                                    app.adBlockerEngine.updateFilterSet(compiled, status)
-                                    filterListStatus = status
-                                    isRefreshingFilterLists = false
-                                }
-                            },
-                            onSaveCustomBlocked = { raw ->
-                                scope.launch { app.settingsRepository.setAdBlockCustomBlocked(raw) }
-                            },
-                            onSaveCustomAllowed = { raw ->
-                                scope.launch { app.settingsRepository.setAdBlockCustomAllowed(raw) }
-                            },
-                            onRemoveCustomBlocked = { host ->
-                                val next = (adBlockConfig.customBlockedDomains - host).sorted().joinToString("\n")
-                                scope.launch { app.settingsRepository.setAdBlockCustomBlocked(next) }
-                            },
-                            onRemoveCustomAllowed = { host ->
-                                val next = (adBlockConfig.customAllowedDomains - host).sorted().joinToString("\n")
-                                scope.launch { app.settingsRepository.setAdBlockCustomAllowed(next) }
-                            },
-                            onImportUbolJson = { rawJson ->
-                                runCatching {
-                                    val parsedCfg = AdBlockConfig.parseUbolSettingsJson(rawJson, adBlockConfig)
-                                    scope.launch {
-                                        app.settingsRepository.setAdBlockConfigJson(rawJson)
-                                        app.settingsRepository.setAdBlockDefaultMode(parsedCfg.defaultMode.key)
-                                    }
-                                    Unit
-                                }
-                            },
-                            onResetCounter = {
-                                app.adBlockerEngine.resetBlockedCount()
-                                adBlockCounterTick += 1
-                            },
-                            onResetDefaults = {
-                                scope.launch { app.settingsRepository.resetAdBlockDefaults() }
-                            },
-                            onBack = { showAdBlockSettings = false },
-                        )
-                    }
-
                     showBackgroundSetup -> {
                         BackgroundSetupScreen(
                             notificationGranted = notificationGranted,
@@ -1114,11 +1109,12 @@ private fun DanywhereRoot(
                                 detector = app.streamDetector,
                                 detectedStreams = detectedStreams,
                                 incognitoMode = settings.browserIncognito,
-                                isVisible = selectedRoute == "browser",
+                                isVisible = selectedRoute == "browser" && !showAdBlockSettings,
                                 pendingOpenUrl = pendingBrowserUrl,
                                 onConsumeOpenUrl = { pendingBrowserUrl = null },
                                 burnTrigger = browserBurnTrigger,
                                 adBlocker = app.adBlockerEngine,
+                                filterScriptVersion = filterScriptVersion,
                                 onOpenAdBlockSettings = { showAdBlockSettings = true },
                                 onAlwaysAllowRedirectHost = { host ->
                                     val norm = AdBlockConfig.normalizeHost(host)
@@ -1152,7 +1148,7 @@ private fun DanywhereRoot(
                                 onOpenManualInput = { showManualInputSheet = true },
                                 onBurnData = { performBrowserCacheClear(fromBurn = true) },
                                 hazeState = hazeState,
-                                modifier = if (selectedRoute == "browser") {
+                                modifier = if (selectedRoute == "browser" && !showAdBlockSettings) {
                                     Modifier.fillMaxSize()
                                 } else {
                                     Modifier.layout { measurable, constraints ->
@@ -1346,7 +1342,90 @@ private fun DanywhereRoot(
                 }
         }
 
-        val hideChrome = showBackgroundSetup || activeLoginPlatform != null || activeTranscript != null
+        if (showAdBlockSettings) {
+            AdBlockerSettingsScreen(
+                config = adBlockConfig,
+                blockedCount = app.adBlockerEngine.blockedCount().also { _ -> adBlockCounterTick },
+                filterStatus = filterListStatus,
+                isRefreshingFilters = isRefreshingFilterLists,
+                onToggleEnabled = { enabled ->
+                    scope.launch { app.settingsRepository.setAdBlockEnabled(enabled) }
+                },
+                onSelectDefaultMode = { mode ->
+                    scope.launch { app.settingsRepository.setAdBlockDefaultMode(mode.key) }
+                },
+                onToggleCosmetic = { enabled ->
+                    scope.launch { app.settingsRepository.setAdBlockCosmeticFiltering(enabled) }
+                },
+                onToggleBlockPopups = { enabled ->
+                    scope.launch { app.settingsRepository.setAdBlockBlockPopups(enabled) }
+                },
+                onToggleStrictRedirect = { enabled ->
+                    scope.launch { app.settingsRepository.setAdBlockStrictRedirectGuard(enabled) }
+                },
+                onToggleBlockThirdPartyCookies = { enabled ->
+                    scope.launch { app.settingsRepository.setAdBlockBlockThirdPartyCookies(enabled) }
+                },
+                onToggleFilterList = { listId, enabled ->
+                    val next = adBlockConfig.enabledFilterListIds.toMutableSet()
+                    if (enabled) next.add(listId) else next.remove(listId)
+                    scope.launch { app.settingsRepository.setAdBlockFilterListIds(next.sorted().joinToString(",")) }
+                },
+                onSaveCustomFilterUrls = { raw ->
+                    scope.launch { app.settingsRepository.setAdBlockCustomFilterUrls(raw) }
+                },
+                onRefreshFilterLists = {
+                    scope.launch {
+                        isRefreshingFilterLists = true
+                        val (compiled, status) = app.filterListRepository.refreshNow(
+                            enabledIds = adBlockConfig.enabledFilterListIds,
+                            customUrls = adBlockConfig.customFilterListUrls,
+                        )
+                        app.adBlockerEngine.updateFilterSet(compiled, status)
+                        filterListStatus = status
+                        filterScriptVersion += 1
+                        isRefreshingFilterLists = false
+                    }
+                },
+                onSaveCustomBlocked = { raw ->
+                    scope.launch { app.settingsRepository.setAdBlockCustomBlocked(raw) }
+                },
+                onSaveCustomAllowed = { raw ->
+                    scope.launch { app.settingsRepository.setAdBlockCustomAllowed(raw) }
+                },
+                onRemoveCustomBlocked = { host ->
+                    val next = (adBlockConfig.customBlockedDomains - host).sorted().joinToString("\n")
+                    scope.launch { app.settingsRepository.setAdBlockCustomBlocked(next) }
+                },
+                onRemoveCustomAllowed = { host ->
+                    val next = (adBlockConfig.customAllowedDomains - host).sorted().joinToString("\n")
+                    scope.launch { app.settingsRepository.setAdBlockCustomAllowed(next) }
+                },
+                onImportUbolJson = { rawJson ->
+                    runCatching {
+                        val parsedCfg = AdBlockConfig.parseUbolSettingsJson(rawJson, adBlockConfig)
+                        scope.launch {
+                            app.settingsRepository.setAdBlockConfigJson(rawJson)
+                            app.settingsRepository.setAdBlockDefaultMode(parsedCfg.defaultMode.key)
+                        }
+                        Unit
+                    }
+                },
+                onResetCounter = {
+                    app.adBlockerEngine.resetBlockedCount()
+                    adBlockCounterTick += 1
+                },
+                onResetDefaults = {
+                    scope.launch { app.settingsRepository.resetAdBlockDefaults() }
+                },
+                onBack = { showAdBlockSettings = false },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(DanywhereColors.Background),
+            )
+        }
+
+        val hideChrome = showBackgroundSetup || activeLoginPlatform != null || activeTranscript != null || showAdBlockSettings
         if (!hideChrome) {
             SnackbarHost(
                 hostState = snackbarHostState,

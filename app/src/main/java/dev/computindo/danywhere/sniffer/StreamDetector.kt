@@ -51,8 +51,21 @@ class StreamDetector {
         pageTitle: String? = null,
         thumbnailUrl: String? = null,
         pageHost: String? = null,
+        forceMediaCandidate: Boolean = false,
     ): DetectedStream? {
-        if (!isCandidateMediaRequest(url, requestHeaders)) return null
+        if (forceMediaCandidate) {
+            if (!url.startsWith("http://", ignoreCase = true) && !url.startsWith("https://", ignoreCase = true)) {
+                return null
+            }
+            val pathOnly = url.substringBefore('?').substringBefore('#').lowercase()
+            if (IGNORED_EXTENSIONS.any { pathOnly.endsWith(it) } ||
+                NON_MEDIA_RANGE_EXTENSIONS.any { pathOnly.endsWith(it) }
+            ) {
+                return null
+            }
+        } else if (!isCandidateMediaRequest(url, requestHeaders)) {
+            return null
+        }
 
         val canonical = canonicalKey(url)
         val mergedHeaders = linkedMapOf<String, String>()
@@ -130,6 +143,10 @@ class StreamDetector {
             ".ts", ".m4s", ".key", ".jpg", ".jpeg", ".png", ".webp", ".gif",
             ".svg", ".css", ".js", ".woff", ".woff2", ".ico", ".json", ".vtt",
         )
+        private val NON_MEDIA_RANGE_EXTENSIONS = listOf(
+            ".pdf", ".zip", ".apk", ".rar", ".7z", ".tar", ".gz",
+            ".wasm", ".bin", ".html", ".htm", ".xml", ".txt", ".map",
+        )
         private val DROPPED_HEADERS = setOf(
             "accept-encoding",
             "range",
@@ -186,9 +203,25 @@ class StreamDetector {
             val secFetchDest = headerValue(requestHeaders, "sec-fetch-dest")?.lowercase().orEmpty()
             if (secFetchDest == "video" || secFetchDest == "audio") return true
             val accept = headerValue(requestHeaders, "accept")?.lowercase().orEmpty()
-            return accept.contains("video/") ||
+            if (accept.contains("video/") ||
                 accept.contains("application/vnd.apple.mpegurl") ||
                 accept.contains("application/x-mpegurl")
+            ) {
+                return true
+            }
+            val range = headerValue(requestHeaders, "range")?.lowercase().orEmpty()
+            if (range.startsWith("bytes=") && NON_MEDIA_RANGE_EXTENSIONS.none { pathOnly.endsWith(it) }) {
+                val rejectsMedia = accept.contains("text/html") ||
+                    accept.contains("text/css") ||
+                    accept.contains("javascript") ||
+                    accept.contains("image/") ||
+                    accept.contains("font/") ||
+                    accept.contains("application/pdf") ||
+                    accept.contains("application/zip") ||
+                    accept.contains("application/octet-stream")
+                if (!rejectsMedia) return true
+            }
+            return false
         }
 
         private fun headerValue(headers: Map<String, String>, key: String): String? =

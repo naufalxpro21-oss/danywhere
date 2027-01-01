@@ -73,6 +73,16 @@ object CookieExporter {
             ?.takeIf { it.isNotBlank() }
             ?: FALLBACK_MOBILE_UA
 
+    fun sanitizeUserAgent(rawUa: String): String =
+        rawUa
+            .replace("; wv", "")
+            .replace(Regex("""Version/\d+(\.\d+)?\s*"""), "")
+            .replace(Regex("""\s{2,}"""), " ")
+            .trim()
+
+    fun sanitizedUserAgent(context: Context): String =
+        sanitizeUserAgent(defaultUserAgent(context))
+
     fun mergeCookieHeaders(
         headersByDomain: List<Pair<String, String?>>,
         allowedNames: Set<String>? = null,
@@ -106,10 +116,10 @@ object CookieExporter {
         if (cookieHeader.isNullOrBlank() || '\r' in cookieHeader || '\n' in cookieHeader) return emptyList()
         val rawDomain = domain.trim().lowercase().removePrefix("www.").removePrefix(".")
         if (rawDomain.isBlank()) return emptyList()
-        val cleanDomain = if (rawDomain.endsWith(".instagram.com") || rawDomain == "instagram.com") {
-            "instagram.com"
-        } else {
-            rawDomain
+        val cleanDomain = when {
+            rawDomain.endsWith(".instagram.com") || rawDomain == "instagram.com" -> "instagram.com"
+            rawDomain.endsWith(".tiktok.com") || rawDomain == "tiktok.com" -> "tiktok.com"
+            else -> rawDomain
         }
         val netscapeDomain = ".$cleanDomain"
 
@@ -184,15 +194,31 @@ object CookieExporter {
             Platform.TIKTOK ->
                 !map["sessionid"].isNullOrBlank() ||
                     !map["sessionid_ss"].isNullOrBlank() ||
-                    !map["sid_tt"].isNullOrBlank() ||
-                    !map["uid_tt"].isNullOrBlank() ||
-                    !map["sid_guard"].isNullOrBlank()
+                    !map["sid_tt"].isNullOrBlank()
             Platform.FACEBOOK -> !map["c_user"].isNullOrBlank() && !map["xs"].isNullOrBlank()
             Platform.X -> !map["auth_token"].isNullOrBlank()
             Platform.YOUTUBE -> !map["sapisid"].isNullOrBlank() || !map["sid"].isNullOrBlank()
             Platform.PINTEREST -> !map["_pinterest_sess"].isNullOrBlank()
             Platform.WEB -> false
         }
+    }
+
+    fun hasTikTokEssentialCookies(): Boolean {
+        val header = exportCookieHeaderForPlatform(Platform.TIKTOK) ?: return false
+        return hasTikTokEssentialCookiesInHeader(header)
+    }
+
+    fun hasTikTokEssentialCookiesInHeader(cookieHeader: String): Boolean {
+        if (!hasSessionCookieInHeader(Platform.TIKTOK, cookieHeader)) return false
+        val map = cookieHeader.split(";")
+            .mapNotNull { part ->
+                val idx = part.indexOf('=')
+                if (idx <= 0) null
+                else part.substring(0, idx).trim().lowercase() to part.substring(idx + 1).trim()
+            }
+            .filter { it.second.isNotEmpty() }
+            .toMap()
+        return !map["ttwid"].isNullOrBlank() || !map["mstoken"].isNullOrBlank()
     }
 
     fun clearCookiesForPlatform(platform: Platform) {

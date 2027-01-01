@@ -177,7 +177,50 @@ class AdBlockerEngineTest {
         val scriptlet = engine.documentStartScript()
         assertTrue(scriptlet.contains("MutationObserver"))
         assertTrue(scriptlet.contains("window.open"))
-        assertNotNull(engine.cosmeticInjectionJs("https://movie.example.com"))
+        assertTrue(scriptlet.contains("danywhere-adblock-global-css"))
+        val cosmeticJs = engine.cosmeticInjectionJs("https://movie.example.com")
+        assertNotNull(cosmeticJs)
+        assertTrue(cosmeticJs!!.contains("danywhere-adblock-domain-css"))
+    }
+
+    @Test
+    fun handlesElemhideAllPopupModifiersAndPerListQuota() {
+        val rules = """
+            ||ads-elem.example.com^
+            @@||ads-elem.example.com^${'$'}elemhide
+            ||blocked-all.example.com^${'$'}all
+            ||cond-popup.example.com^${'$'}popup,domain=~safe.example.org
+            ||cond-doc.example.com^${'$'}document,third-party
+        """.trimIndent()
+        val compiled = FilterRuleParser.parse(rules)
+        val engine = AdBlockerEngine(AdBlockConfig(defaultMode = AdBlockMode.OPTIMAL), compiled)
+
+        // @@...$elemhide must NOT whitelist full network requests
+        assertTrue(engine.shouldBlockRequest("https://ads-elem.example.com/ad.js", "https://news.example.com"))
+
+        // $all blocks both main frame and subresources
+        assertTrue(engine.shouldBlockRequest("https://blocked-all.example.com/", "https://news.example.com", isMainFrame = true))
+        assertTrue(engine.shouldBlockRequest("https://blocked-all.example.com/s.js", "https://news.example.com", isMainFrame = false))
+
+        // Conditional $popup with ~excludeDomains must NOT land in unconditional popupDomains
+        assertFalse(compiled.isDomainPopupBlocked("cond-popup.example.com"))
+        assertFalse(engine.shouldBlockPopupNavigation("https://cond-popup.example.com/go", "https://safe.example.org", isPopupWindow = true))
+        assertTrue(engine.shouldBlockPopupNavigation("https://cond-popup.example.com/go", "https://other.example.com", isPopupWindow = true))
+
+        // Conditional $document$third-party must NOT land in unconditional documentDomains
+        assertFalse(compiled.isDomainDocumentBlocked("cond-doc.example.com"))
+        assertTrue(engine.shouldBlockPopupNavigation("https://cond-doc.example.com/land", "https://other.example.com", isPopupWindow = false))
+
+        // Per-list quota preserves later lists (ABPindo)
+        val builder = FilterRuleParser.Builder()
+        builder.beginList("easylist")
+        for (i in 0 until 450) {
+            builder.parseLine("##.easylist-ad-$i")
+        }
+        builder.beginList("abpindo")
+        builder.parseLine("##.abpindo-banner-khas")
+        val multiCompiled = builder.build()
+        assertTrue(multiCompiled.globalCosmeticSelectors.contains(".abpindo-banner-khas"))
     }
 
     @Test

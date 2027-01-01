@@ -18,6 +18,7 @@ data class NetworkRule(
     val firstPartyOnly: Boolean = false,
     val popupOnly: Boolean = false,
     val documentOnly: Boolean = false,
+    val blockAll: Boolean = false,
     val includeDomains: Set<String> = emptySet(),
     val excludeDomains: Set<String> = emptySet(),
     val resourceTypes: Set<ResourceType> = emptySet(),
@@ -31,8 +32,8 @@ data class NetworkRule(
         isPopup: Boolean,
     ): Boolean {
         if (popupOnly && !isPopup) return false
-        if (documentOnly && resourceType != ResourceType.MAIN_FRAME && !isPopup) return false
-        if (!popupOnly && !documentOnly && resourceType == ResourceType.MAIN_FRAME) return false
+        if (documentOnly && !blockAll && resourceType != ResourceType.MAIN_FRAME && !isPopup) return false
+        if (!popupOnly && !documentOnly && !blockAll && resourceType == ResourceType.MAIN_FRAME) return false
         if (thirdPartyOnly && !isThirdParty) return false
         if (firstPartyOnly && isThirdParty) return false
         if (resourceTypes.isNotEmpty() && resourceType !in resourceTypes) return false
@@ -213,8 +214,10 @@ class CompiledFilterSet(
  * selectors (`:has-text`, `:upward`, etc.) to stay fast and safe in WebView CSS.
  */
 object FilterRuleParser {
-    private const val MAX_GLOBAL_COSMETIC = 800
-    private const val MAX_PATTERN_RULES = 2500
+    private const val MAX_GLOBAL_COSMETIC = 1500
+    private const val MAX_GLOBAL_COSMETIC_PER_LIST = 300
+    private const val MAX_PATTERN_RULES = 5000
+    private const val MAX_PATTERN_RULES_PER_LIST = 1000
     private val UNSAFE_CSS_MARKERS = listOf(
         ":has-text(",
         ":matches-css(",
@@ -237,6 +240,35 @@ object FilterRuleParser {
         private val globalCosmeticSelectors = LinkedHashSet<String>()
         private val cosmeticByDomain = HashMap<String, MutableList<String>>()
         private val cosmeticExceptionsByDomain = HashMap<String, MutableSet<String>>()
+        private var currentListId: String? = null
+        private val listGlobalCosmeticCounts = HashMap<String, Int>()
+        private val listPatternCounts = HashMap<String, Int>()
+
+        fun beginList(listId: String) {
+            currentListId = listId
+        }
+
+        private fun canAddGlobalCosmetic(): Boolean {
+            if (globalCosmeticSelectors.size >= MAX_GLOBAL_COSMETIC) return false
+            val id = currentListId ?: return true
+            return (listGlobalCosmeticCounts[id] ?: 0) < MAX_GLOBAL_COSMETIC_PER_LIST
+        }
+
+        private fun recordGlobalCosmeticAdded() {
+            val id = currentListId ?: return
+            listGlobalCosmeticCounts[id] = (listGlobalCosmeticCounts[id] ?: 0) + 1
+        }
+
+        private fun canAddPatternRule(): Boolean {
+            if (patternRules.size >= MAX_PATTERN_RULES) return false
+            val id = currentListId ?: return true
+            return (listPatternCounts[id] ?: 0) < MAX_PATTERN_RULES_PER_LIST
+        }
+
+        private fun recordPatternRuleAdded() {
+            val id = currentListId ?: return
+            listPatternCounts[id] = (listPatternCounts[id] ?: 0) + 1
+        }
 
         fun parseAll(lines: Sequence<String>) {
             for (raw in lines) {
@@ -273,8 +305,8 @@ object FilterRuleParser {
                 val selector = line.substring(cosmeticIdx + 2).trim()
                 if (!isSafeCssSelector(selector)) return
                 if (domainsPart.isEmpty()) {
-                    if (globalCosmeticSelectors.size < MAX_GLOBAL_COSMETIC) {
-                        globalCosmeticSelectors.add(selector)
+                    if (canAddGlobalCosmetic() && globalCosmeticSelectors.add(selector)) {
+                        recordGlobalCosmeticAdded()
                     }
                 } else {
                     domainsPart.split(',').forEach { rawDomain ->
@@ -313,6 +345,9 @@ object FilterRuleParser {
             var firstPartyOnly = false
             var popupOnly = false
             var documentOnly = false
+            var blockAll = false
+            var hasCosmeticOnlyExceptionFlag = false
+            var hasExplicitNetworkModifier = false
             val includeDomains = HashSet<String>()
             val excludeDomains = HashSet<String>()
             val resourceTypes = HashSet<ResourceType>()
@@ -324,13 +359,46 @@ object FilterRuleParser {
                         opt.isEmpty() -> Unit
                         opt == "third-party" || opt == "3p" -> thirdPartyOnly = true
                         opt == "~third-party" || opt == "first-party" || opt == "1p" -> firstPartyOnly = true
-                        opt == "popup" -> popupOnly = true
-                        opt == "document" || opt == "doc" || opt == "all" -> documentOnly = true
-                        opt == "script" -> resourceTypes.add(ResourceType.SCRIPT)
-                        opt == "image" -> resourceTypes.add(ResourceType.IMAGE)
-                        opt == "stylesheet" -> resourceTypes.add(ResourceType.STYLESHEET)
-                        opt == "subdocument" -> resourceTypes.add(ResourceType.SUBDOCUMENT)
-                        opt == "xmlhttprequest" || opt == "xhr" -> resourceTypes.add(ResourceType.XHR)
+                        opt == "popup" -> {
+                            popupOnly = true
+                            hasExplicitNetworkModifier = true
+                        }
+                        opt == "document" || opt == "doc" -> {
+                            documentOnly = true
+                            hasExplicitNetworkModifier = true
+                        }
+                        opt == "all" -> {
+                            blockAll = true
+                            hasExplicitNetworkModifier = true
+                        }
+                        opt == "elemhide" || opt == "ehide" || opt == "generichide" || opt == "ghide" -> {
+                            hasCosmeticOnlyExceptionFlag = true
+                        }
+                        opt == "script" -> {
+                            resourceTypes.add(ResourceType.SCRIPT)
+                            hasExplicitNetworkModifier = true
+                        }
+                        opt == "image" -> {
+                            resourceTypes.add(ResourceType.IMAGE)
+                            hasExplicitNetworkModifier = true
+                        }
+                        opt == "stylesheet" -> {
+                            resourceTypes.add(ResourceType.STYLESHEET)
+                            hasExplicitNetworkModifier = true
+                        }
+                        opt == "subdocument" -> {
+                            resourceTypes.add(ResourceType.SUBDOCUMENT)
+                            hasExplicitNetworkModifier = true
+                        }
+                        opt == "xmlhttprequest" || opt == "xhr" -> {
+                            resourceTypes.add(ResourceType.XHR)
+                            hasExplicitNetworkModifier = true
+                        }
+                        opt.startsWith("~") && opt != "~third-party" -> {
+                            // Negated resource type modifiers (e.g. ~script) aren't compiled; skip exception
+                            // rather than turning it into an unconditional full-network whitelist.
+                            if (isException) return
+                        }
                         opt.startsWith("domain=") -> {
                             val list = opt.removePrefix("domain=")
                             for (rawD in list.split('|')) {
@@ -342,11 +410,14 @@ object FilterRuleParser {
                                 }
                             }
                         }
-                        // Ignore unsupported/no-op flags like important, badfilter, redirect=, generichide
                         opt == "badfilter" -> return
                         opt.startsWith("redirect") || opt.startsWith("csp=") || opt.startsWith("removeparam=") -> return
                     }
                 }
+            }
+
+            if (isException && hasCosmeticOnlyExceptionFlag && !hasExplicitNetworkModifier) {
+                return
             }
 
             // Parse domain-anchored rule `||domain^...`
@@ -372,6 +443,7 @@ object FilterRuleParser {
                     firstPartyOnly = firstPartyOnly,
                     popupOnly = popupOnly,
                     documentOnly = documentOnly,
+                    blockAll = blockAll,
                     includeDomains = includeDomains,
                     excludeDomains = excludeDomains,
                     resourceTypes = resourceTypes,
@@ -380,10 +452,15 @@ object FilterRuleParser {
                 if (isException) {
                     exceptionByDomain.getOrPut(domain) { ArrayList(2) }.add(rule)
                 } else {
-                    if (popupOnly && pathPart == null && includeDomains.isEmpty()) {
+                    val unconditional = pathPart == null &&
+                        includeDomains.isEmpty() &&
+                        excludeDomains.isEmpty() &&
+                        !thirdPartyOnly &&
+                        !firstPartyOnly
+                    if (popupOnly && unconditional) {
                         popupDomains.add(domain)
                     }
-                    if (documentOnly && pathPart == null && includeDomains.isEmpty()) {
+                    if ((documentOnly || blockAll) && unconditional) {
                         documentDomains.add(domain)
                     }
                     blockByDomain.getOrPut(domain) { ArrayList(2) }.add(rule)
@@ -402,6 +479,7 @@ object FilterRuleParser {
                 firstPartyOnly = firstPartyOnly,
                 popupOnly = popupOnly,
                 documentOnly = documentOnly,
+                blockAll = blockAll,
                 includeDomains = includeDomains,
                 excludeDomains = excludeDomains,
                 resourceTypes = resourceTypes,
@@ -409,7 +487,10 @@ object FilterRuleParser {
             if (isException) {
                 if (patternExceptions.size < MAX_PATTERN_RULES) patternExceptions.add(rule)
             } else {
-                if (patternRules.size < MAX_PATTERN_RULES) patternRules.add(rule)
+                if (canAddPatternRule()) {
+                    patternRules.add(rule)
+                    recordPatternRuleAdded()
+                }
             }
         }
 

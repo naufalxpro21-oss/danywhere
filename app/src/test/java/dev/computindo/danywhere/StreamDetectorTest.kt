@@ -130,4 +130,47 @@ class StreamDetectorTest {
             ),
         )
     }
+
+    @Test
+    fun detectsExtensionlessRangeBytesStreamAndRejectsNonMediaArchives() {
+        val detector = StreamDetector()
+        val url = "https://mp4-01.overfetch.video/s/_X7fKRa6VctFZt8ToKZAEA/1798835164/i/N5nRXeKYqK-0M1dPQr71i"
+        val headers = mapOf(
+            "User-Agent" to "Mozilla/5.0",
+            "Accept" to "*/*",
+            "Range" to "bytes=0-",
+            "Referer" to "https://xapd.online/",
+        )
+        assertTrue(StreamDetector.isCandidateMediaRequest(url, headers))
+        val stream = detector.inspect(url = url, requestHeaders = headers)
+        assertNotNull(stream)
+        assertFalse(stream!!.headers.keys.any { it.equals("range", ignoreCase = true) })
+        assertEquals("https://xapd.online/", stream.headers["Referer"])
+
+        assertFalse(
+            StreamDetector.isCandidateMediaRequest(
+                "https://cdn.example.com/file.pdf",
+                mapOf("Range" to "bytes=0-1024", "Accept" to "*/*"),
+            ),
+        )
+        assertFalse(
+            StreamDetector.isCandidateMediaRequest(
+                "https://cdn.example.com/archive.zip",
+                mapOf("Range" to "bytes=0-1024", "Accept" to "*/*"),
+            ),
+        )
+        assertFalse(
+            StreamDetector.isCandidateMediaRequest(
+                "https://cdn.example.com/page",
+                mapOf("Range" to "bytes=0-1024", "Accept" to "text/html"),
+            ),
+        )
+        assertNotNull(
+            detector.inspect(
+                url = "https://media.example.com/stream/abc123",
+                fallbackReferer = "https://xapd.online/",
+                forceMediaCandidate = true,
+            ),
+        )
+    }
 }

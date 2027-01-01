@@ -1,6 +1,7 @@
 package dev.computindo.danywhere.download
 
 import android.content.Context
+import android.util.Log
 import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
@@ -65,7 +66,6 @@ class YtDlpEngine(private val context: Context) {
         return withContext(Dispatchers.IO) {
             val hasCookies = cookieFile != null && cookieFile.exists() && cookieFile.length() > 0L
             val request = YoutubeDLRequest(parsed.url).apply {
-                addOption("--no-warnings")
                 if (!isInstagramHighlightUrl(parsed.url) && !isInstagramStoryUrl(parsed.url)) {
                     addOption("--no-playlist")
                 }
@@ -79,6 +79,7 @@ class YtDlpEngine(private val context: Context) {
             val info: VideoInfo = try {
                 YoutubeDL.getInstance().getInfo(request)
             } catch (t: Throwable) {
+                Log.w("YtDlpEngine", "getInfo failed (${parsed.platform}, cookies=$hasCookies): ${t.message?.take(600)}")
                 val readable = extractReadableError(t.message)
                 if (isLoginRequiredMessage(t.message)) {
                     throw LoginRequiredException(
@@ -158,7 +159,6 @@ class YtDlpEngine(private val context: Context) {
             val outTemplate = File(workDir, "${processId}.%(ext)s").absolutePath
             val hasCookies = cookieFile != null && cookieFile.exists() && cookieFile.length() > 0L
             val request = YoutubeDLRequest(sourceUrl).apply {
-                addOption("--no-warnings")
                 if (!isInstagramHighlightUrl(sourceUrl) && !isInstagramStoryUrl(sourceUrl)) {
                     addOption("--no-playlist")
                 }
@@ -184,6 +184,7 @@ class YtDlpEngine(private val context: Context) {
                     onProgress(if (progress < 0f) -1 else progress.toInt().coerceIn(0, 100), etaInSeconds)
                 }
             } catch (t: Throwable) {
+                Log.w("YtDlpEngine", "download failed (cookies=$hasCookies): ${t.message?.take(600)}")
                 val readable = extractReadableError(t.message)
                 if (isLoginRequiredMessage(t.message)) {
                     throw LoginRequiredException(

@@ -76,8 +76,48 @@ class CookieExportTest {
         assertFalse(CookieExporter.hasSessionCookieInHeader(Platform.FACEBOOK, "c_user=123; xs="))
         assertTrue(CookieExporter.hasSessionCookieInHeader(Platform.FACEBOOK, "c_user=123; xs=tok"))
         assertTrue(CookieExporter.hasSessionCookieInHeader(Platform.TIKTOK, "sid_tt=abc123; msToken=x"))
-        assertTrue(CookieExporter.hasSessionCookieInHeader(Platform.TIKTOK, "uid_tt=u1"))
-        assertTrue(CookieExporter.hasSessionCookieInHeader(Platform.TIKTOK, "sid_guard=g1"))
+        assertFalse(CookieExporter.hasSessionCookieInHeader(Platform.TIKTOK, "uid_tt=u1"))
+        assertFalse(CookieExporter.hasSessionCookieInHeader(Platform.TIKTOK, "sid_guard=g1"))
+        assertTrue(CookieExporter.hasSessionCookieInHeader(Platform.TIKTOK, "sessionid=s123"))
+        assertTrue(CookieExporter.hasSessionCookieInHeader(Platform.TIKTOK, "sessionid_ss=ss123"))
+        assertFalse(CookieExporter.hasTikTokEssentialCookiesInHeader("sessionid=s123"))
+        assertTrue(CookieExporter.hasTikTokEssentialCookiesInHeader("sessionid=s123; ttwid=t1"))
+        assertTrue(CookieExporter.hasTikTokEssentialCookiesInHeader("sid_tt=abc123; msToken=m1"))
         assertTrue(CookieExporter.domainsForPlatform(Platform.TIKTOK).contains("m.tiktok.com"))
+    }
+
+    @Test
+    fun normalizesAllTikTokSubdomainsToRootDomainWithoutDuplicates() {
+        val entriesByKey = linkedMapOf<String, dev.computindo.danywhere.data.cookies.NetscapeCookieEntry>()
+        val samples = listOf(
+            "tiktok.com" to "ttwid=t1; msToken=m1",
+            "www.tiktok.com" to "sessionid=s1",
+            "m.tiktok.com" to "sessionid=s2; ttwid=t2",
+            "login.tiktok.com" to "sid_tt=st1; ttwid=t3",
+        )
+        samples.forEach { (domain, header) ->
+            CookieExporter.parseCookieHeader(domain, header, expiryEpochSec = 1900000000L).forEach { entry ->
+                entriesByKey["${entry.domain}|${entry.name}"] = entry
+            }
+        }
+        val entries = entriesByKey.values.toList()
+        assertTrue(entries.all { it.domain == ".tiktok.com" })
+        assertEquals(setOf("ttwid", "msToken", "sessionid", "sid_tt"), entries.map { it.name }.toSet())
+        val formatted = CookieExporter.formatNetscapeFile(entries, CookieExporter.domainsForPlatform(Platform.TIKTOK))
+        assertFalse(formatted.contains(".m.tiktok.com"))
+        assertFalse(formatted.contains(".login.tiktok.com"))
+        assertFalse(formatted.contains(".www.tiktok.com"))
+        assertTrue(formatted.contains(".tiktok.com\tTRUE\t/\tTRUE\t1900000000\tttwid\tt3"))
+        assertTrue(formatted.contains(".tiktok.com\tTRUE\t/\tTRUE\t1900000000\tsessionid\ts2"))
+    }
+
+    @Test
+    fun sanitizeUserAgentStripsWebViewMarkers() {
+        val raw = "Mozilla/5.0 (Linux; Android 14; K; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.0.0 Mobile Safari/537.36"
+        val clean = CookieExporter.sanitizeUserAgent(raw)
+        assertFalse(clean.contains("; wv"))
+        assertFalse(clean.contains("Version/4.0"))
+        assertFalse(clean.contains("  "))
+        assertTrue(clean.contains("Chrome/131.0.0.0"))
     }
 }

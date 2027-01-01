@@ -3,6 +3,7 @@ package dev.computindo.danywhere.ui.login
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
+import android.net.Uri
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
@@ -36,6 +37,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -81,36 +83,67 @@ fun LoginWebViewScreen(
     }
     var showIncompleteDialog by remember { mutableStateOf(false) }
     var autoCompleted by remember(platform) { mutableStateOf(false) }
+    var activePopupWebView by remember(platform) { mutableStateOf<WebView?>(null) }
+    var tiktokLeftLoginAtMs by remember(platform) { mutableStateOf(0L) }
     val pollRunnableRef = remember { AtomicReference<Runnable?>(null) }
 
     fun cancelPoll(wv: WebView?) {
         pollRunnableRef.getAndSet(null)?.let { r -> wv?.removeCallbacks(r) }
     }
 
+    fun isTikTokReadyForAutoExit(currentUrl: String?): Boolean {
+        if (!CookieExporter.hasSessionCookie(Platform.TIKTOK)) {
+            tiktokLeftLoginAtMs = 0L
+            return false
+        }
+        if (!isTikTokLoginCompleteUrl(currentUrl)) {
+            tiktokLeftLoginAtMs = 0L
+            return false
+        }
+        if (CookieExporter.hasTikTokEssentialCookies()) return true
+        val now = System.currentTimeMillis()
+        if (tiktokLeftLoginAtMs == 0L) {
+            tiktokLeftLoginAtMs = now
+            return false
+        }
+        return now - tiktokLeftLoginAtMs >= 2_000L
+    }
+
     fun refreshSessionFlag(autoExitIfReady: Boolean = false) {
         val ready = runCatching { CookieExporter.hasSessionCookie(platform) }.getOrDefault(false)
         sessionDetected = ready
-        if (ready && autoExitIfReady && !autoCompleted && platform != Platform.WEB) {
-            autoCompleted = true
-            runCatching { CookieManager.getInstance().flush() }
-            onDone()
+        if (!ready || !autoExitIfReady || autoCompleted || platform == Platform.WEB || activePopupWebView != null) {
+            return
         }
+        if (platform == Platform.TIKTOK && !isTikTokReadyForAutoExit(webViewRef.get()?.url)) {
+            return
+        }
+        autoCompleted = true
+        runCatching { CookieManager.getInstance().flush() }
+        onDone()
     }
 
     fun scheduleSessionPoll(wv: WebView?) {
         if (wv == null || autoCompleted || platform == Platform.WEB) return
         cancelPoll(wv)
-        var remaining = 10
+        var remaining = if (platform == Platform.TIKTOK) 20 else 10
         val runnable = object : Runnable {
             override fun run() {
                 if (autoCompleted) return
                 val ready = runCatching { CookieExporter.hasSessionCookie(platform) }.getOrDefault(false)
                 sessionDetected = ready
-                if (ready) {
-                    autoCompleted = true
-                    runCatching { CookieManager.getInstance().flush() }
-                    onDone()
-                    return
+                if (ready && activePopupWebView == null) {
+                    val canExit = if (platform == Platform.TIKTOK) {
+                        isTikTokReadyForAutoExit(wv.url)
+                    } else {
+                        true
+                    }
+                    if (canExit) {
+                        autoCompleted = true
+                        runCatching { CookieManager.getInstance().flush() }
+                        onDone()
+                        return
+                    }
                 }
                 remaining -= 1
                 if (remaining > 0) {
@@ -120,6 +153,25 @@ fun LoginWebViewScreen(
         }
         pollRunnableRef.set(runnable)
         wv.post(runnable)
+    }
+
+    fun closePopupWebView(popup: WebView?, flushAndPoll: Boolean) {
+        val target = popup ?: activePopupWebView
+        if (activePopupWebView == target) {
+            activePopupWebView = null
+        }
+        runCatching { CookieManager.getInstance().flush() }
+        target?.let { p ->
+            runCatching {
+                p.stopLoading()
+                (p.parent as? ViewGroup)?.removeView(p)
+                p.destroy()
+            }
+        }
+        if (flushAndPoll) {
+            refreshSessionFlag(autoExitIfReady = false)
+            scheduleSessionPoll(webViewRef.get())
+        }
     }
 
     fun reloadFresh() {
@@ -134,6 +186,15 @@ fun LoginWebViewScreen(
     }
 
     BackHandler {
+        val popup = activePopupWebView
+        if (popup != null) {
+            if (popup.canGoBack()) {
+                popup.goBack()
+            } else {
+                closePopupWebView(popup, flushAndPoll = true)
+            }
+            return@BackHandler
+        }
         val wv = webViewRef.get()
         if (wv != null && wv.canGoBack()) {
             wv.goBack()
@@ -349,7 +410,7 @@ fun LoginWebViewScreen(
                             settings.setSupportZoom(true)
                             settings.builtInZoomControls = true
                             settings.displayZoomControls = false
-                            settings.userAgentString = sanitizeLoginUserAgent(settings.userAgentString)
+                            settings.userAgentString = CookieExporter.sanitizedUserAgent(ctx)
                             settings.cacheMode = WebSettings.LOAD_DEFAULT
 
                             webChromeClient = object : WebChromeClient() {
@@ -365,35 +426,53 @@ fun LoginWebViewScreen(
                                     resultMsg: android.os.Message?,
                                 ): Boolean {
                                     val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+                                    val popupUa = CookieExporter.sanitizedUserAgent(ctx)
                                     val popupWebView = WebView(ctx).apply {
+                                        layoutParams = ViewGroup.LayoutParams(
+                                            ViewGroup.LayoutParams.MATCH_PARENT,
+                                            ViewGroup.LayoutParams.MATCH_PARENT,
+                                        )
+                                        setBackgroundColor(AndroidColor.WHITE)
                                         settings.javaScriptEnabled = true
                                         settings.domStorageEnabled = true
-                                        settings.userAgentString = sanitizeLoginUserAgent(settings.userAgentString)
+                                        settings.setSupportMultipleWindows(true)
+                                        settings.javaScriptCanOpenWindowsAutomatically = true
+                                        settings.userAgentString = popupUa
                                         val popupCm = CookieManager.getInstance()
                                         popupCm.setAcceptCookie(true)
                                         popupCm.setAcceptThirdPartyCookies(this, true)
+                                        webChromeClient = object : WebChromeClient() {
+                                            override fun onCloseWindow(window: WebView?) {
+                                                val target = window ?: this@apply
+                                                target.post { closePopupWebView(target, flushAndPoll = true) }
+                                            }
+                                        }
                                         webViewClient = object : WebViewClient() {
                                             override fun shouldOverrideUrlLoading(
                                                 popup: WebView?,
                                                 request: WebResourceRequest?,
                                             ): Boolean {
                                                 val target = request?.url?.toString()
-                                                if (!target.isNullOrBlank()) {
-                                                    val action = WebViewNavigationHelper.classifyNavigation(target)
-                                                    val loadTarget = when (action) {
-                                                        NavigationAction.Allow -> target
-                                                        is NavigationAction.LoadFallback -> action.url
-                                                        NavigationAction.Block -> null
+                                                return when (val action = WebViewNavigationHelper.classifyNavigation(target)) {
+                                                    NavigationAction.Allow -> false
+                                                    is NavigationAction.LoadFallback -> {
+                                                        popup?.loadUrl(action.url)
+                                                        true
                                                     }
-                                                    if (loadTarget != null) {
-                                                        view?.loadUrl(loadTarget)
-                                                    }
+                                                    NavigationAction.Block -> true
                                                 }
-                                                runCatching { popup?.destroy() }
-                                                return true
+                                            }
+
+                                            override fun onPageFinished(popup: WebView?, url: String?) {
+                                                super.onPageFinished(popup, url)
+                                                runCatching { popupCm.flush() }
                                             }
                                         }
                                     }
+                                    activePopupWebView?.let { oldPopup ->
+                                        closePopupWebView(oldPopup, flushAndPoll = false)
+                                    }
+                                    activePopupWebView = popupWebView
                                     transport.webView = popupWebView
                                     resultMsg.sendToTarget()
                                     return true
@@ -484,6 +563,7 @@ fun LoginWebViewScreen(
                     },
                     onRelease = { wv ->
                         cancelPoll(wv)
+                        closePopupWebView(activePopupWebView, flushAndPoll = false)
                         runCatching { CookieManager.getInstance().flush() }
                         webViewRef.compareAndSet(wv, null)
                         runCatching {
@@ -493,6 +573,57 @@ fun LoginWebViewScreen(
                         }
                     },
                 )
+            }
+
+            activePopupWebView?.let { popup ->
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(DanywhereColors.Background),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(DanywhereColors.Surface.copy(alpha = 0.96f))
+                            .border(1.dp, Color.White.copy(alpha = 0.08f))
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = "Verifikasi / Login eksternal",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = DanywhereColors.OnSurface,
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Color.White.copy(alpha = 0.08f))
+                                .clickable { closePopupWebView(popup, flushAndPoll = true) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Tutup popup",
+                                tint = DanywhereColors.OnSurface,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                    key(popup) {
+                        AndroidView(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f),
+                            factory = {
+                                (popup.parent as? ViewGroup)?.removeView(popup)
+                                popup
+                            },
+                            update = {},
+                        )
+                    }
+                }
             }
 
             if (loadError != null) {
@@ -531,10 +662,14 @@ fun LoginWebViewScreen(
     }
 }
 
-private fun sanitizeLoginUserAgent(rawUa: String): String {
-    return rawUa
-        .replace("; wv", "")
-        .replace(Regex("""Version/\d+(\.\d+)?\s*"""), "")
-        .replace(Regex("""\s{2,}"""), " ")
-        .trim()
+private fun isTikTokLoginCompleteUrl(rawUrl: String?): Boolean {
+    if (rawUrl.isNullOrBlank()) return false
+    val uri = runCatching { Uri.parse(rawUrl) }.getOrNull() ?: return false
+    val host = uri.host?.lowercase().orEmpty()
+    if (host != "tiktok.com" && !host.endsWith(".tiktok.com")) return false
+    val path = uri.path?.lowercase().orEmpty()
+    return !(path.startsWith("/login") ||
+        path.startsWith("/passport") ||
+        path.startsWith("/signup") ||
+        path.startsWith("/register"))
 }

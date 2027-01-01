@@ -15,6 +15,7 @@ import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
+import androidx.webkit.ScriptHandler
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import androidx.activity.compose.BackHandler
@@ -52,8 +53,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Shield
 import dev.computindo.danywhere.download.LinkParser
+import dev.computindo.danywhere.sniffer.AdBlockConfig
 import dev.computindo.danywhere.sniffer.AdBlockerEngine
+import org.json.JSONObject
 import java.io.ByteArrayInputStream
+import java.util.Collections
 import java.util.concurrent.atomic.AtomicBoolean
 import androidx.compose.material.icons.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Close
@@ -122,6 +126,7 @@ fun BrowserScreen(
     onConsumeOpenUrl: () -> Unit = {},
     burnTrigger: Int = 0,
     adBlocker: AdBlockerEngine? = null,
+    filterScriptVersion: Int = 0,
     onOpenAdBlockSettings: () -> Unit = {},
     onAlwaysAllowRedirectHost: (String) -> Unit = {},
     onAlwaysBlockRedirectHost: (String) -> Unit = {},
@@ -145,10 +150,29 @@ fun BrowserScreen(
     var shieldGlitchActive by remember { mutableStateOf(false) }
     val shieldGlitchOffsetX = remember { Animatable(0f) }
     val shieldGlitchAlpha = remember { Animatable(1f) }
-    val allowedTempHosts = remember { mutableSetOf<String>() }
+    val allowedTempHosts = remember { Collections.synchronizedSet(mutableSetOf<String>()) }
     val currentUrlRef = remember { AtomicReference<String?>(null) }
     val webViewRef = remember { AtomicReference<WebView?>(null) }
     val swipeRefreshRef = remember { AtomicReference<SwipeRefreshLayout?>(null) }
+    val scriptHandlerRef = remember { AtomicReference<ScriptHandler?>(null) }
+
+    fun registerDocStartScript(wv: WebView?) {
+        scriptHandlerRef.getAndSet(null)?.let { old -> runCatching { old.remove() } }
+        val docStartScript = adBlocker?.documentStartScript().orEmpty()
+        if (wv != null && docStartScript.isNotBlank() &&
+            WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
+        ) {
+            runCatching {
+                scriptHandlerRef.set(WebViewCompat.addDocumentStartJavaScript(wv, docStartScript, setOf("*")))
+            }
+        }
+    }
+
+    LaunchedEffect(filterScriptVersion) {
+        if (filterScriptVersion > 0) {
+            webViewRef.get()?.let { registerDocStartScript(it) }
+        }
+    }
 
     LaunchedEffect(shieldGlitchTick) {
         if (shieldGlitchTick == 0) return@LaunchedEffect
@@ -656,14 +680,7 @@ fun BrowserScreen(
                                 }
 
                                 // Layer 3: document_start scriptlets (early CSS + MutationObserver + anti-popunder/overlay)
-                                val docStartScript = adBlocker?.documentStartScript().orEmpty()
-                                if (docStartScript.isNotBlank() &&
-                                    WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
-                                ) {
-                                    runCatching {
-                                        WebViewCompat.addDocumentStartJavaScript(this, docStartScript, setOf("*"))
-                                    }
-                                }
+                                registerDocStartScript(this)
 
                                 if (browserSwInstalled.compareAndSet(false, true)) {
                                     runCatching {
@@ -819,7 +836,13 @@ fun BrowserScreen(
                                         val reqUrl = request?.url?.toString()
                                         val accept = request?.requestHeaders?.get("Accept")
                                             ?: request?.requestHeaders?.get("accept")
-                                        if (reqUrl != null && adBlocker != null &&
+                                        val reqHost = AdBlockConfig.normalizeHost(reqUrl)
+                                        val isTempAllowedMainFrame = request?.isForMainFrame == true &&
+                                            reqHost != null &&
+                                            synchronized(allowedTempHosts) {
+                                                allowedTempHosts.any { h -> reqHost == h || reqHost.endsWith(".$h") }
+                                            }
+                                        if (reqUrl != null && adBlocker != null && !isTempAllowedMainFrame &&
                                             adBlocker.shouldBlockRequest(reqUrl, currentUrlRef.get(), request.isForMainFrame, accept)
                                         ) {
                                             val payload = adBlocker.neutralResponseFor(reqUrl, accept)
@@ -897,17 +920,46 @@ fun BrowserScreen(
                                             addressText = url
                                             currentLoadedUrl = url
                                             val pageTitle = view?.title?.trim()
-                                            view?.evaluateJavascript(
-                                                "(function(){var m=document.querySelector('meta[property=\"og:image\"]');var v=document.querySelector('video[poster]');return (m&&m.content)||(v&&v.poster)||'';})()",
-                                            ) { raw ->
-                                                val cleaned = raw?.trim()?.removeSurrounding("\"")
-                                                    ?.replace("\\u0026", "&")
-                                                    ?.replace("\\/", "/")
-                                                    ?.takeIf { it.startsWith("http") }
-                                                if (detector.updatePageMetadata(url, pageTitle, cleaned)) {
-                                                    view.post { onStreamsChanged() }
+                                            fun probeMedia(targetView: WebView?) {
+                                                if (targetView == null) return
+                                                targetView.evaluateJavascript(DOM_MEDIA_PROBE_JS) { raw ->
+                                                    val unquoted = runCatching {
+                                                        JSONObject("{\"v\":$raw}").optString("v")
+                                                    }.getOrNull() ?: return@evaluateJavascript
+                                                    val obj = runCatching { JSONObject(unquoted) }.getOrNull()
+                                                        ?: return@evaluateJavascript
+                                                    val cleaned = obj.optString("thumb").takeIf { it.startsWith("http") }
+                                                    var changed = detector.updatePageMetadata(url, pageTitle, cleaned)
+                                                    val mediaArr = obj.optJSONArray("media")
+                                                    if (mediaArr != null) {
+                                                        val pageHost = AdBlockConfig.normalizeHost(url)
+                                                        val pageCookie = runCatching { cm.getCookie(url) }.getOrNull()
+                                                        val currentUa = runCatching { targetView.settings.userAgentString }.getOrNull()
+                                                        for (i in 0 until mediaArr.length()) {
+                                                            val mUrl = mediaArr.optString(i).trim()
+                                                            if (!mUrl.startsWith("http") || mUrl.startsWith("blob:")) continue
+                                                            val added = detector.inspect(
+                                                                url = mUrl,
+                                                                fallbackUserAgent = currentUa,
+                                                                fallbackReferer = url,
+                                                                cookieHeader = pageCookie,
+                                                                pageTitle = pageTitle,
+                                                                thumbnailUrl = cleaned,
+                                                                pageHost = pageHost,
+                                                                forceMediaCandidate = true,
+                                                            )
+                                                            if (added != null) changed = true
+                                                        }
+                                                    }
+                                                    if (changed) {
+                                                        targetView.post { onStreamsChanged() }
+                                                    }
                                                 }
                                             }
+                                            probeMedia(view)
+                                            view?.postDelayed({
+                                                if (currentUrlRef.get() == url) probeMedia(view)
+                                            }, 2_000L)
                                             adBlocker?.cosmeticInjectionJs(url)?.let { cssJs ->
                                                 view?.evaluateJavascript(cssJs, null)
                                             }
@@ -943,6 +995,7 @@ fun BrowserScreen(
                             swipeLayout
                         },
                         onRelease = { swipeLayout ->
+                            scriptHandlerRef.getAndSet(null)?.let { old -> runCatching { old.remove() } }
                             swipeRefreshRef.compareAndSet(swipeLayout, null)
                             val wv = (0 until swipeLayout.childCount)
                                 .map { swipeLayout.getChildAt(it) }
@@ -1221,3 +1274,39 @@ private fun BrowserIconBtn(
         )
     }
 }
+
+private val DOM_MEDIA_PROBE_JS = """
+    (function() {
+      try {
+        var m = document.querySelector('meta[property="og:image"]');
+        var vp = document.querySelector('video[poster]');
+        var thumb = (m && m.content) || (vp && vp.poster) || '';
+        var media = [];
+        var seen = {};
+        function addUrl(u) {
+          if (!u || typeof u !== 'string') return;
+          if (u.indexOf('http') !== 0 || u.indexOf('blob:') === 0) return;
+          if (seen[u]) return;
+          seen[u] = true;
+          media.push(u);
+        }
+        document.querySelectorAll('video, video > source').forEach(function(el) {
+          addUrl(el.currentSrc || el.src || '');
+        });
+        if (window.performance && performance.getEntriesByType) {
+          performance.getEntriesByType('resource').forEach(function(e) {
+            var name = e && e.name ? String(e.name) : '';
+            var init = e && e.initiatorType ? String(e.initiatorType).toLowerCase() : '';
+            if (init === 'video' || init === 'audio' ||
+                name.toLowerCase().indexOf('.m3u8') !== -1 ||
+                name.toLowerCase().indexOf('.mp4') !== -1) {
+              addUrl(name);
+            }
+          });
+        }
+        return JSON.stringify({ thumb: thumb, media: media });
+      } catch (err) {
+        return JSON.stringify({ thumb: '', media: [] });
+      }
+    })();
+""".trimIndent()

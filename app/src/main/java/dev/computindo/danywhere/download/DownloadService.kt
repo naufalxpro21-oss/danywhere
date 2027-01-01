@@ -242,7 +242,11 @@ class DownloadService : Service() {
                 val treeUri = targetTreeUri ?: savedSettings.downloadTreeUri.takeIf { it.isNotBlank() }
                 val title = customFileName?.takeIf { it.isNotBlank() } ?: existing.title.ifBlank { "danywhere_$jobId" }
                 val platform = LinkParser.detectPlatform(existing.sourceUrl)
-                val userAgent = if (platform == Platform.INSTAGRAM) CookieExporter.defaultUserAgent(this@DownloadService) else null
+                val userAgent = if (platform == Platform.INSTAGRAM || platform == Platform.TIKTOK) {
+                    CookieExporter.sanitizedUserAgent(this@DownloadService)
+                } else {
+                    null
+                }
 
                 var lastProgress = 2
                 tempFile = CookieExporter.withTempCookieFile(this@DownloadService, platform) { cookieFile ->
