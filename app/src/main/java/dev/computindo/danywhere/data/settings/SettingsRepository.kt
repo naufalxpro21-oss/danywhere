@@ -27,6 +27,10 @@ data class AppSettings(
     val adBlockDefaultMode: String = "optimal",
     val adBlockCosmeticFiltering: Boolean = true,
     val adBlockBlockPopups: Boolean = true,
+    val adBlockStrictRedirectGuard: Boolean = true,
+    val adBlockBlockThirdPartyCookies: Boolean = true,
+    val adBlockFilterListIds: String = "",
+    val adBlockCustomFilterUrls: String = "",
     val adBlockConfigJson: String = "",
     val adBlockCustomBlocked: String = "",
     val adBlockCustomAllowed: String = "",
@@ -48,6 +52,10 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
             adBlockDefaultMode = prefs[KEY_ADBLOCK_DEFAULT_MODE] ?: "optimal",
             adBlockCosmeticFiltering = prefs[KEY_ADBLOCK_COSMETIC] ?: true,
             adBlockBlockPopups = prefs[KEY_ADBLOCK_POPUPS] ?: true,
+            adBlockStrictRedirectGuard = prefs[KEY_ADBLOCK_STRICT_REDIRECT] ?: true,
+            adBlockBlockThirdPartyCookies = prefs[KEY_ADBLOCK_BLOCK_3P_COOKIES] ?: true,
+            adBlockFilterListIds = prefs[KEY_ADBLOCK_FILTER_LIST_IDS].orEmpty(),
+            adBlockCustomFilterUrls = prefs[KEY_ADBLOCK_CUSTOM_FILTER_URLS].orEmpty(),
             adBlockConfigJson = prefs[KEY_ADBLOCK_CONFIG_JSON].orEmpty(),
             adBlockCustomBlocked = prefs[KEY_ADBLOCK_CUSTOM_BLOCKED].orEmpty(),
             adBlockCustomAllowed = prefs[KEY_ADBLOCK_CUSTOM_ALLOWED].orEmpty(),
@@ -121,6 +129,22 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
         dataStore.edit { it[KEY_ADBLOCK_POPUPS] = enabled }
     }
 
+    suspend fun setAdBlockStrictRedirectGuard(enabled: Boolean) {
+        dataStore.edit { it[KEY_ADBLOCK_STRICT_REDIRECT] = enabled }
+    }
+
+    suspend fun setAdBlockBlockThirdPartyCookies(enabled: Boolean) {
+        dataStore.edit { it[KEY_ADBLOCK_BLOCK_3P_COOKIES] = enabled }
+    }
+
+    suspend fun setAdBlockFilterListIds(idsCsv: String) {
+        dataStore.edit { it[KEY_ADBLOCK_FILTER_LIST_IDS] = idsCsv.trim() }
+    }
+
+    suspend fun setAdBlockCustomFilterUrls(raw: String) {
+        dataStore.edit { it[KEY_ADBLOCK_CUSTOM_FILTER_URLS] = raw.trim() }
+    }
+
     suspend fun setAdBlockConfigJson(json: String) {
         dataStore.edit { it[KEY_ADBLOCK_CONFIG_JSON] = json.trim() }
     }
@@ -139,6 +163,10 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
             it[KEY_ADBLOCK_DEFAULT_MODE] = "optimal"
             it[KEY_ADBLOCK_COSMETIC] = true
             it[KEY_ADBLOCK_POPUPS] = true
+            it[KEY_ADBLOCK_STRICT_REDIRECT] = true
+            it[KEY_ADBLOCK_BLOCK_3P_COOKIES] = true
+            it.remove(KEY_ADBLOCK_FILTER_LIST_IDS)
+            it.remove(KEY_ADBLOCK_CUSTOM_FILTER_URLS)
             it.remove(KEY_ADBLOCK_CONFIG_JSON)
             it.remove(KEY_ADBLOCK_CUSTOM_BLOCKED)
             it.remove(KEY_ADBLOCK_CUSTOM_ALLOWED)
@@ -160,6 +188,10 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
         private val KEY_ADBLOCK_DEFAULT_MODE = stringPreferencesKey("adblock_default_mode")
         private val KEY_ADBLOCK_COSMETIC = booleanPreferencesKey("adblock_cosmetic")
         private val KEY_ADBLOCK_POPUPS = booleanPreferencesKey("adblock_popups")
+        private val KEY_ADBLOCK_STRICT_REDIRECT = booleanPreferencesKey("adblock_strict_redirect")
+        private val KEY_ADBLOCK_BLOCK_3P_COOKIES = booleanPreferencesKey("adblock_block_3p_cookies")
+        private val KEY_ADBLOCK_FILTER_LIST_IDS = stringPreferencesKey("adblock_filter_list_ids")
+        private val KEY_ADBLOCK_CUSTOM_FILTER_URLS = stringPreferencesKey("adblock_custom_filter_urls")
         private val KEY_ADBLOCK_CONFIG_JSON = stringPreferencesKey("adblock_config_json")
         private val KEY_ADBLOCK_CUSTOM_BLOCKED = stringPreferencesKey("adblock_custom_blocked")
         private val KEY_ADBLOCK_CUSTOM_ALLOWED = stringPreferencesKey("adblock_custom_allowed")

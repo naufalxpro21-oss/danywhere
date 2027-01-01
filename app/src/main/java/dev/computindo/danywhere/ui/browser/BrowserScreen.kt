@@ -14,6 +14,8 @@ import android.webkit.WebSettings
 import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -42,6 +44,7 @@ import androidx.compose.material.icons.rounded.Shield
 import dev.computindo.danywhere.download.LinkParser
 import dev.computindo.danywhere.sniffer.AdBlockerEngine
 import java.io.ByteArrayInputStream
+import java.util.concurrent.atomic.AtomicBoolean
 import androidx.compose.material.icons.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DownloadForOffline
@@ -93,6 +96,11 @@ private val QuickShortcuts = listOf(
     "YouTube" to "https://m.youtube.com/",
 )
 
+private val browserSwInstalled = AtomicBoolean(false)
+
+@Volatile
+private var browserSwAdBlocker: AdBlockerEngine? = null
+
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun BrowserScreen(
@@ -120,6 +128,8 @@ fun BrowserScreen(
     var homeForwardUrl by remember { mutableStateOf<String?>(null) }
     var loadProgress by remember { mutableIntStateOf(0) }
     var adBlockedCount by remember { mutableIntStateOf(adBlocker?.blockedCount() ?: 0) }
+    var blockedRedirectNotice by remember { mutableStateOf<Pair<String, String>?>(null) }
+    val allowedTempHosts = remember { mutableSetOf<String>() }
     val currentUrlRef = remember { AtomicReference<String?>(null) }
     val webViewRef = remember { AtomicReference<WebView?>(null) }
     var webViewGeneration by remember { mutableIntStateOf(0) }
@@ -570,7 +580,10 @@ fun BrowserScreen(
                                 )
                                 val cm = CookieManager.getInstance()
                                 cm.setAcceptCookie(true)
-                                cm.setAcceptThirdPartyCookies(this, true)
+                                browserSwAdBlocker = adBlocker
+                                val allowInitial3p = adBlocker?.currentConfig()
+                                    ?.shouldAllowThirdPartyCookiesForHost(currentLoadedUrl) ?: true
+                                cm.setAcceptThirdPartyCookies(this, allowInitial3p)
                                 val userAgent = settings.userAgentString
                                 settings.javaScriptEnabled = true
                                 settings.domStorageEnabled = true
@@ -578,7 +591,7 @@ fun BrowserScreen(
                                 settings.useWideViewPort = true
                                 settings.loadWithOverviewMode = true
                                 settings.javaScriptCanOpenWindowsAutomatically = false
-                                settings.setSupportMultipleWindows(false)
+                                settings.setSupportMultipleWindows(true)
                                 if (incognitoMode) {
                                     settings.cacheMode = WebSettings.LOAD_NO_CACHE
                                     @Suppress("DEPRECATION")
@@ -587,39 +600,121 @@ fun BrowserScreen(
                                     settings.cacheMode = WebSettings.LOAD_DEFAULT
                                 }
 
-                                runCatching {
-                                    ServiceWorkerController.getInstance().setServiceWorkerClient(
-                                        object : ServiceWorkerClient() {
-                                            override fun shouldInterceptRequest(request: WebResourceRequest?): WebResourceResponse? {
-                                                val reqUrl = request?.url?.toString()
-                                                if (reqUrl != null && adBlocker != null &&
-                                                    adBlocker.shouldBlockRequest(reqUrl, currentUrlRef.get(), request.isForMainFrame)
-                                                ) {
-                                                    post { adBlockedCount = adBlocker.blockedCount() }
-                                                    return WebResourceResponse("text/plain", "utf-8", 204, "Blocked", emptyMap(), ByteArrayInputStream(ByteArray(0)))
-                                                }
-                                                if (reqUrl != null && StreamDetector.isCandidateMediaUrl(reqUrl)) {
-                                                    val added = detector.inspect(
-                                                        url = reqUrl,
-                                                        requestHeaders = request.requestHeaders ?: emptyMap(),
-                                                        fallbackUserAgent = userAgent,
-                                                        fallbackReferer = currentUrlRef.get(),
-                                                        cookieHeader = runCatching { cm.getCookie(reqUrl) }.getOrNull(),
-                                                    )
-                                                    if (added != null) {
-                                                        post { onStreamsChanged() }
+                                // Layer 3: document_start scriptlets (early CSS + MutationObserver + anti-popunder/overlay)
+                                val docStartScript = adBlocker?.documentStartScript().orEmpty()
+                                if (docStartScript.isNotBlank() &&
+                                    WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
+                                ) {
+                                    runCatching {
+                                        WebViewCompat.addDocumentStartJavaScript(this, docStartScript, setOf("*"))
+                                    }
+                                }
+
+                                if (browserSwInstalled.compareAndSet(false, true)) {
+                                    runCatching {
+                                        ServiceWorkerController.getInstance().setServiceWorkerClient(
+                                            object : ServiceWorkerClient() {
+                                                override fun shouldInterceptRequest(request: WebResourceRequest?): WebResourceResponse? {
+                                                    val reqUrl = request?.url?.toString()
+                                                    val activeBlocker = browserSwAdBlocker
+                                                    val accept = request?.requestHeaders?.get("Accept")
+                                                        ?: request?.requestHeaders?.get("accept")
+                                                    if (reqUrl != null && activeBlocker != null &&
+                                                        activeBlocker.shouldBlockRequest(reqUrl, currentUrlRef.get(), request.isForMainFrame, accept)
+                                                    ) {
+                                                        val payload = activeBlocker.neutralResponseFor(reqUrl, accept)
+                                                        post { adBlockedCount = activeBlocker.blockedCount() }
+                                                        return WebResourceResponse(
+                                                            payload.mimeType,
+                                                            payload.encoding,
+                                                            200,
+                                                            "OK",
+                                                            emptyMap(),
+                                                            ByteArrayInputStream(payload.body),
+                                                        )
                                                     }
+                                                    if (reqUrl != null && StreamDetector.isCandidateMediaUrl(reqUrl)) {
+                                                        val added = detector.inspect(
+                                                            url = reqUrl,
+                                                            requestHeaders = request.requestHeaders ?: emptyMap(),
+                                                            fallbackUserAgent = userAgent,
+                                                            fallbackReferer = currentUrlRef.get(),
+                                                            cookieHeader = runCatching { cm.getCookie(reqUrl) }.getOrNull(),
+                                                        )
+                                                        if (added != null) {
+                                                            post { onStreamsChanged() }
+                                                        }
+                                                    }
+                                                    return super.shouldInterceptRequest(request)
                                                 }
-                                                return super.shouldInterceptRequest(request)
-                                            }
-                                        },
-                                    )
+                                            },
+                                        )
+                                    }
                                 }
 
                                 webChromeClient = object : WebChromeClient() {
                                     override fun onProgressChanged(view: WebView?, newProgress: Int) {
                                         super.onProgressChanged(view, newProgress)
                                         loadProgress = newProgress.coerceIn(0, 100)
+                                    }
+
+                                    override fun onCreateWindow(
+                                        view: WebView?,
+                                        isDialog: Boolean,
+                                        isUserGesture: Boolean,
+                                        resultMsg: android.os.Message?,
+                                    ): Boolean {
+                                        val parent = view ?: return false
+                                        val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+                                        val hit = runCatching { parent.hitTestResult }.getOrNull()
+                                        val hitType = hit?.type ?: 0
+                                        val hitExtra = hit?.extra
+                                        val popupView = WebView(parent.context)
+                                        popupView.settings.javaScriptEnabled = false
+                                        popupView.webViewClient = object : WebViewClient() {
+                                            override fun shouldOverrideUrlLoading(
+                                                pv: WebView?,
+                                                req: WebResourceRequest?,
+                                            ): Boolean {
+                                                val target = req?.url?.toString().orEmpty()
+                                                if (target.isNotBlank()) {
+                                                    val verdict = WebViewNavigationHelper.evaluateRedirectGuard(
+                                                        targetUrl = target,
+                                                        currentPageUrl = currentUrlRef.get(),
+                                                        hasGesture = isUserGesture || (req?.hasGesture() == true),
+                                                        hitTestType = hitType,
+                                                        hitTestExtra = hitExtra,
+                                                        isPopupWindow = true,
+                                                        adBlocker = adBlocker,
+                                                        allowedTempHosts = allowedTempHosts,
+                                                    )
+                                                    when (verdict) {
+                                                        RedirectGuardVerdict.Allow -> {
+                                                            if (WebViewNavigationHelper.classifyNavigation(target) is NavigationAction.Allow) {
+                                                                parent.post { parent.loadUrl(target) }
+                                                            }
+                                                        }
+                                                        is RedirectGuardVerdict.BlockPopup -> {
+                                                            parent.post {
+                                                                adBlockedCount = adBlocker?.blockedCount() ?: adBlockedCount
+                                                                blockedRedirectNotice = verdict.targetHost to verdict.targetUrl
+                                                            }
+                                                        }
+                                                        is RedirectGuardVerdict.BlockRedirect -> {
+                                                            parent.post {
+                                                                adBlockedCount = adBlocker?.blockedCount() ?: adBlockedCount
+                                                                blockedRedirectNotice = verdict.targetHost to verdict.targetUrl
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                                pv?.post { runCatching { pv.destroy() } }
+                                                return true
+                                            }
+                                        }
+                                        transport.webView = popupView
+                                        resultMsg.sendToTarget()
+                                        return true
                                     }
                                 }
                                 webViewClient = object : WebViewClient() {
@@ -628,11 +723,31 @@ fun BrowserScreen(
                                         request: WebResourceRequest?,
                                     ): Boolean {
                                         val target = request?.url?.toString()
-                                        if (!target.isNullOrBlank() && adBlocker != null &&
-                                            adBlocker.shouldBlockPopupNavigation(target, currentUrlRef.get())
-                                        ) {
-                                            adBlockedCount = adBlocker.blockedCount()
-                                            return true
+                                        if (!target.isNullOrBlank()) {
+                                            val hit = runCatching { view?.hitTestResult }.getOrNull()
+                                            val verdict = WebViewNavigationHelper.evaluateRedirectGuard(
+                                                targetUrl = target,
+                                                currentPageUrl = currentUrlRef.get(),
+                                                hasGesture = request.hasGesture(),
+                                                hitTestType = hit?.type ?: 0,
+                                                hitTestExtra = hit?.extra,
+                                                isPopupWindow = false,
+                                                adBlocker = adBlocker,
+                                                allowedTempHosts = allowedTempHosts,
+                                            )
+                                            when (verdict) {
+                                                RedirectGuardVerdict.Allow -> Unit
+                                                is RedirectGuardVerdict.BlockRedirect -> {
+                                                    adBlockedCount = adBlocker?.blockedCount() ?: adBlockedCount
+                                                    blockedRedirectNotice = verdict.targetHost to verdict.targetUrl
+                                                    return true
+                                                }
+                                                is RedirectGuardVerdict.BlockPopup -> {
+                                                    adBlockedCount = adBlocker?.blockedCount() ?: adBlockedCount
+                                                    blockedRedirectNotice = verdict.targetHost to verdict.targetUrl
+                                                    return true
+                                                }
+                                            }
                                         }
                                         return when (val action = WebViewNavigationHelper.classifyNavigation(target)) {
                                             NavigationAction.Allow -> false
@@ -649,11 +764,21 @@ fun BrowserScreen(
                                         request: WebResourceRequest?,
                                     ): WebResourceResponse? {
                                         val reqUrl = request?.url?.toString()
+                                        val accept = request?.requestHeaders?.get("Accept")
+                                            ?: request?.requestHeaders?.get("accept")
                                         if (reqUrl != null && adBlocker != null &&
-                                            adBlocker.shouldBlockRequest(reqUrl, currentUrlRef.get(), request.isForMainFrame)
+                                            adBlocker.shouldBlockRequest(reqUrl, currentUrlRef.get(), request.isForMainFrame, accept)
                                         ) {
+                                            val payload = adBlocker.neutralResponseFor(reqUrl, accept)
                                             view?.post { adBlockedCount = adBlocker.blockedCount() }
-                                            return WebResourceResponse("text/plain", "utf-8", 204, "Blocked", emptyMap(), ByteArrayInputStream(ByteArray(0)))
+                                            return WebResourceResponse(
+                                                payload.mimeType,
+                                                payload.encoding,
+                                                200,
+                                                "OK",
+                                                emptyMap(),
+                                                ByteArrayInputStream(payload.body),
+                                            )
                                         }
                                         if (reqUrl != null && StreamDetector.isCandidateMediaUrl(reqUrl)) {
                                             val added = detector.inspect(
@@ -686,16 +811,24 @@ fun BrowserScreen(
                                     }
 
                                     override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                                        super.onPageStarted(view, url, favicon)
-                                        if (url == "about:blank") {
-                                            currentUrlRef.set(null)
-                                            addressText = ""
-                                            currentLoadedUrl = null
-                                        } else if (!url.isNullOrBlank()) {
-                                            currentUrlRef.set(url)
-                                            addressText = url
-                                            currentLoadedUrl = url
-                                        }
+                                                                        super.onPageStarted(view, url, favicon)
+                                                                        if (url == "about:blank") {
+                                                                            currentUrlRef.set(null)
+                                                                            addressText = ""
+                                                                            currentLoadedUrl = null
+                                                                        } else if (!url.isNullOrBlank()) {
+                                                                            currentUrlRef.set(url)
+                                                                            addressText = url
+                                                                            currentLoadedUrl = url
+                                                                            val allow3p = adBlocker?.currentConfig()
+                                                                                ?.shouldAllowThirdPartyCookiesForHost(url) ?: true
+                                                                            view?.let { cm.setAcceptThirdPartyCookies(it, allow3p) }
+                                                                            if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                                                                                adBlocker?.documentStartScript()?.takeIf { it.isNotBlank() }?.let { js ->
+                                                                                    view?.evaluateJavascript(js, null)
+                                                                                }
+                                                                            }
+                                                                        }
                                         canGoBack = view?.canGoBack() == true || currentLoadedUrl != null
                                         canGoForward = view?.canGoForward() == true || (currentLoadedUrl == null && homeForwardUrl != null)
                                     }
@@ -758,6 +891,57 @@ fun BrowserScreen(
             }
         }
 
+        if (blockedRedirectNotice != null) {
+            val (blockedHost, blockedUrl) = blockedRedirectNotice!!
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(bottom = if (detectedStreams.isNotEmpty() || parsedCurrentPage != null) 148.dp else 92.dp, start = 16.dp, end = 16.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(DanywhereColors.SurfaceGlass.copy(alpha = 0.96f))
+                    .border(1.dp, DanywhereColors.AuroraViolet.copy(alpha = 0.5f), RoundedCornerShape(14.dp))
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Shield,
+                    contentDescription = null,
+                    tint = DanywhereColors.AuroraViolet,
+                    modifier = Modifier.size(18.dp),
+                )
+                Text(
+                    text = "Redirect ke $blockedHost diblokir",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = DanywhereColors.OnSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                Text(
+                    text = "Izinkan",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = DanywhereColors.AuroraCyan,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable {
+                            allowedTempHosts.add(blockedHost)
+                            blockedRedirectNotice = null
+                            webViewRef.get()?.loadUrl(blockedUrl)
+                        }
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                )
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "Tutup",
+                    tint = DanywhereColors.OnSurfaceMuted,
+                    modifier = Modifier
+                        .size(16.dp)
+                        .clickable { blockedRedirectNotice = null },
+                )
+            }
+        }
         if (detectedStreams.isNotEmpty()) {
             val lead = detectedStreams.first()
             Row(

@@ -1,5 +1,9 @@
 package dev.computindo.danywhere.ui.browser
 
+import dev.computindo.danywhere.sniffer.AdBlockConfig
+import dev.computindo.danywhere.sniffer.AdBlockMode
+import dev.computindo.danywhere.sniffer.AdBlockerEngine
+import dev.computindo.danywhere.sniffer.PublicSuffixHelper
 import java.net.URLDecoder
 
 sealed interface NavigationAction {
@@ -8,13 +12,21 @@ sealed interface NavigationAction {
     data object Block : NavigationAction
 }
 
+sealed interface RedirectGuardVerdict {
+    data object Allow : RedirectGuardVerdict
+    data class BlockRedirect(val targetHost: String, val targetUrl: String) : RedirectGuardVerdict
+    data class BlockPopup(val targetHost: String, val targetUrl: String) : RedirectGuardVerdict
+}
+
 /**
- * Pure JVM helper for keeping WebView navigation inside HTTP(S).
- * Blocks `intent://` app-link redirects (e.g. Instagram's applink.instagram.com)
- * and custom schemes (`instagram://`, `fb://`, `tiktok://`, etc.) while honoring
- * `S.browser_fallback_url=...` when present.
+ * Pure JVM helper for keeping WebView navigation inside HTTP(S) and stopping
+ * cross-domain popunders & click-hijack redirects (Stargon-style guard).
  */
 object WebViewNavigationHelper {
+    // Matches android.webkit.WebView.HitTestResult constants without Android SDK dependency in JVM tests.
+    const val HIT_SRC_ANCHOR_TYPE = 7
+    const val HIT_SRC_IMAGE_ANCHOR_TYPE = 8
+
     private val FALLBACK_URL_REGEX = Regex(
         """(?:^|;)S\.browser_fallback_url=([^;]+)""",
         RegexOption.IGNORE_CASE,
@@ -51,5 +63,80 @@ object WebViewNavigationHelper {
         }
 
         return NavigationAction.Block
+    }
+
+    /**
+     * Evaluates whether a cross-domain navigation or popup window should be allowed or blocked.
+     */
+    fun evaluateRedirectGuard(
+        targetUrl: String,
+        currentPageUrl: String?,
+        hasGesture: Boolean,
+        hitTestType: Int,
+        hitTestExtra: String?,
+        isPopupWindow: Boolean,
+        adBlocker: AdBlockerEngine?,
+        allowedTempHosts: Set<String> = emptySet(),
+    ): RedirectGuardVerdict {
+        val targetHost = AdBlockConfig.normalizeHost(targetUrl) ?: return RedirectGuardVerdict.Allow
+        val currentHost = AdBlockConfig.normalizeHost(currentPageUrl)
+
+        if (adBlocker == null) return RedirectGuardVerdict.Allow
+        val cfg = adBlocker.currentConfig()
+        if (!cfg.enabled) return RedirectGuardVerdict.Allow
+
+        // Explicit whitelist / session override ("Izinkan") always wins
+        if (allowedTempHosts.any { h -> targetHost == h || targetHost.endsWith(".$h") }) {
+            return RedirectGuardVerdict.Allow
+        }
+        val mode = cfg.resolveModeForHost(currentHost)
+        if (mode == AdBlockMode.NONE) return RedirectGuardVerdict.Allow
+
+        // Known ad/popup/document rules block regardless of gesture
+        if (adBlocker.shouldBlockPopupNavigation(targetUrl, currentPageUrl, isPopupWindow)) {
+            return if (isPopupWindow) {
+                RedirectGuardVerdict.BlockPopup(targetHost, targetUrl)
+            } else {
+                RedirectGuardVerdict.BlockRedirect(targetHost, targetUrl)
+            }
+        }
+
+        // Strict cross-domain guard runs in OPTIMAL & COMPLETE modes when enabled
+        if (!cfg.strictRedirectGuard || (mode != AdBlockMode.OPTIMAL && mode != AdBlockMode.COMPLETE)) {
+            return RedirectGuardVerdict.Allow
+        }
+
+        // Initial navigation from blank/address-bar or same-site navigation is allowed
+        if (currentHost.isNullOrBlank() || PublicSuffixHelper.isSameSite(currentHost, targetHost)) {
+            return RedirectGuardVerdict.Allow
+        }
+
+        // Popup window pointing to another domain: allow only if user genuinely tapped a matching anchor
+        val hitHost = AdBlockConfig.normalizeHost(hitTestExtra)
+        val isAnchorHit = hitTestType == HIT_SRC_ANCHOR_TYPE || hitTestType == HIT_SRC_IMAGE_ANCHOR_TYPE
+        val hitMatchesTarget = isAnchorHit && hitHost != null && PublicSuffixHelper.isSameSite(hitHost, targetHost)
+
+        if (isPopupWindow) {
+            return if (hasGesture && hitMatchesTarget) {
+                RedirectGuardVerdict.Allow
+            } else {
+                adBlocker.recordBlocked()
+                RedirectGuardVerdict.BlockPopup(targetHost, targetUrl)
+            }
+        }
+
+        // Main-frame cross-domain auto-redirect without user gesture -> block
+        if (!hasGesture) {
+            adBlocker.recordBlocked()
+            return RedirectGuardVerdict.BlockRedirect(targetHost, targetUrl)
+        }
+
+        // User gesture happened on a non-anchor (e.g. invisible overlay / video player) redirecting cross-domain -> block
+        if (!hitMatchesTarget) {
+            adBlocker.recordBlocked()
+            return RedirectGuardVerdict.BlockRedirect(targetHost, targetUrl)
+        }
+
+        return RedirectGuardVerdict.Allow
     }
 }

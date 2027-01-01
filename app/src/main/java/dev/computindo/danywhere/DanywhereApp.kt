@@ -9,6 +9,7 @@ import dev.computindo.danywhere.download.YtDlpEngine
 import dev.computindo.danywhere.download.platform.CarouselExtractor
 import dev.computindo.danywhere.download.platform.ThreadsExtractor
 import dev.computindo.danywhere.sniffer.AdBlockerEngine
+import dev.computindo.danywhere.sniffer.FilterListRepository
 import dev.computindo.danywhere.sniffer.StreamDetector
 import dev.computindo.danywhere.transcribe.AndroidKeystoreCodec
 import dev.computindo.danywhere.transcribe.CipherCodec
@@ -31,6 +32,8 @@ class DanywhereApp : Application() {
         private set
     lateinit var adBlockerEngine: AdBlockerEngine
         private set
+    lateinit var filterListRepository: FilterListRepository
+        private set
     lateinit var secureKeyStore: CipherCodec
         private set
     lateinit var transcriptionClient: TranscriptionClient
@@ -50,6 +53,7 @@ class DanywhereApp : Application() {
         carouselExtractor = CarouselExtractor()
         streamDetector = StreamDetector()
         adBlockerEngine = AdBlockerEngine()
+        filterListRepository = FilterListRepository(this)
         secureKeyStore = AndroidKeystoreCodec()
         transcriptionClient = TranscriptionClient()
     }

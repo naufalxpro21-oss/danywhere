@@ -76,6 +76,8 @@ import dev.computindo.danywhere.download.platform.InstagramApiClient
 import dev.computindo.danywhere.download.platform.InstagramWebViewExtractor
 import dev.computindo.danywhere.sniffer.AdBlockConfig
 import dev.computindo.danywhere.sniffer.AdBlockMode
+import dev.computindo.danywhere.sniffer.FilterListRepository
+import dev.computindo.danywhere.sniffer.FilterListStatus
 import dev.computindo.danywhere.sniffer.CurlParser
 import dev.computindo.danywhere.sniffer.DetectedStream
 import dev.computindo.danywhere.transcribe.TranscriptionService
@@ -218,6 +220,8 @@ private fun DanywhereRoot(
     var browserEverOpened by remember { mutableStateOf(false) }
     var showBackgroundSetup by remember { mutableStateOf(false) }
     var showAdBlockSettings by remember { mutableStateOf(false) }
+    var filterListStatus by remember { mutableStateOf(app.adBlockerEngine.currentFilterStatus()) }
+    var isRefreshingFilterLists by remember { mutableStateOf(false) }
     var adBlockCounterTick by remember { mutableIntStateOf(0) }
 
     BackHandler(enabled = selectedRoute != "home") {
@@ -296,6 +300,10 @@ private fun DanywhereRoot(
         settings.adBlockDefaultMode,
         settings.adBlockCosmeticFiltering,
         settings.adBlockBlockPopups,
+        settings.adBlockStrictRedirectGuard,
+        settings.adBlockBlockThirdPartyCookies,
+        settings.adBlockFilterListIds,
+        settings.adBlockCustomFilterUrls,
         settings.adBlockConfigJson,
         settings.adBlockCustomBlocked,
         settings.adBlockCustomAllowed,
@@ -311,11 +319,29 @@ private fun DanywhereRoot(
                 .mapNotNull { AdBlockConfig.normalizeHost(it) }
                 .toSet()
         }
+        val enabledIds = if (settings.adBlockFilterListIds.isBlank()) {
+            FilterListRepository.DEFAULT_ENABLED_LIST_IDS
+        } else {
+            settings.adBlockFilterListIds
+                .split(',')
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .toSet()
+        }
+        val customUrls = settings.adBlockCustomFilterUrls
+            .lineSequence()
+            .map { it.trim() }
+            .filter { it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true) }
+            .toSet()
         base.copy(
             enabled = settings.adBlockEnabled,
             defaultMode = AdBlockMode.fromKey(settings.adBlockDefaultMode),
             cosmeticFiltering = settings.adBlockCosmeticFiltering,
             blockPopups = settings.adBlockBlockPopups,
+            strictRedirectGuard = settings.adBlockStrictRedirectGuard,
+            blockThirdPartyCookies = settings.adBlockBlockThirdPartyCookies,
+            enabledFilterListIds = enabledIds,
+            customFilterListUrls = customUrls,
             customBlockedDomains = parseDomains(settings.adBlockCustomBlocked),
             customAllowedDomains = parseDomains(settings.adBlockCustomAllowed),
         )
@@ -323,6 +349,25 @@ private fun DanywhereRoot(
 
     LaunchedEffect(adBlockConfig) {
         app.adBlockerEngine.updateConfig(adBlockConfig)
+    }
+
+    LaunchedEffect(adBlockConfig.enabledFilterListIds, adBlockConfig.customFilterListUrls) {
+        val (cached, status) = app.filterListRepository.loadCached(
+            enabledIds = adBlockConfig.enabledFilterListIds,
+            customUrls = adBlockConfig.customFilterListUrls,
+        )
+        app.adBlockerEngine.updateFilterSet(cached, status)
+        filterListStatus = status
+        if (adBlockConfig.enabled) {
+            val refreshed = app.filterListRepository.refreshIfStale(
+                enabledIds = adBlockConfig.enabledFilterListIds,
+                customUrls = adBlockConfig.customFilterListUrls,
+            )
+            if (refreshed != null) {
+                app.adBlockerEngine.updateFilterSet(refreshed.first, refreshed.second)
+                filterListStatus = refreshed.second
+            }
+        }
     }
 
     fun performBrowserCacheClear(fromBurn: Boolean) {
@@ -930,6 +975,8 @@ private fun DanywhereRoot(
                         AdBlockerSettingsScreen(
                             config = adBlockConfig,
                             blockedCount = app.adBlockerEngine.blockedCount().also { _ -> adBlockCounterTick },
+                            filterStatus = filterListStatus,
+                            isRefreshingFilters = isRefreshingFilterLists,
                             onToggleEnabled = { enabled ->
                                 scope.launch { app.settingsRepository.setAdBlockEnabled(enabled) }
                             },
@@ -941,6 +988,32 @@ private fun DanywhereRoot(
                             },
                             onToggleBlockPopups = { enabled ->
                                 scope.launch { app.settingsRepository.setAdBlockBlockPopups(enabled) }
+                            },
+                            onToggleStrictRedirect = { enabled ->
+                                scope.launch { app.settingsRepository.setAdBlockStrictRedirectGuard(enabled) }
+                            },
+                            onToggleBlockThirdPartyCookies = { enabled ->
+                                scope.launch { app.settingsRepository.setAdBlockBlockThirdPartyCookies(enabled) }
+                            },
+                            onToggleFilterList = { listId, enabled ->
+                                val next = adBlockConfig.enabledFilterListIds.toMutableSet()
+                                if (enabled) next.add(listId) else next.remove(listId)
+                                scope.launch { app.settingsRepository.setAdBlockFilterListIds(next.sorted().joinToString(",")) }
+                            },
+                            onSaveCustomFilterUrls = { raw ->
+                                scope.launch { app.settingsRepository.setAdBlockCustomFilterUrls(raw) }
+                            },
+                            onRefreshFilterLists = {
+                                scope.launch {
+                                    isRefreshingFilterLists = true
+                                    val (compiled, status) = app.filterListRepository.refreshNow(
+                                        enabledIds = adBlockConfig.enabledFilterListIds,
+                                        customUrls = adBlockConfig.customFilterListUrls,
+                                    )
+                                    app.adBlockerEngine.updateFilterSet(compiled, status)
+                                    filterListStatus = status
+                                    isRefreshingFilterLists = false
+                                }
                             },
                             onSaveCustomBlocked = { raw ->
                                 scope.launch { app.settingsRepository.setAdBlockCustomBlocked(raw) }

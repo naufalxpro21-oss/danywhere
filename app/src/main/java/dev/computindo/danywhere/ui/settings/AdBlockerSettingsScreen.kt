@@ -41,6 +41,11 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.unit.dp
 import dev.computindo.danywhere.sniffer.AdBlockConfig
 import dev.computindo.danywhere.sniffer.AdBlockMode
+import dev.computindo.danywhere.sniffer.FilterListRepository
+import dev.computindo.danywhere.sniffer.FilterListStatus
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import dev.computindo.danywhere.ui.components.FlatPanel
 import dev.computindo.danywhere.ui.theme.DanywhereColors
 import dev.computindo.danywhere.ui.theme.MonoSmallStyle
@@ -49,10 +54,17 @@ import dev.computindo.danywhere.ui.theme.MonoSmallStyle
 fun AdBlockerSettingsScreen(
     config: AdBlockConfig,
     blockedCount: Int,
+    filterStatus: FilterListStatus = FilterListStatus(),
+    isRefreshingFilters: Boolean = false,
     onToggleEnabled: (Boolean) -> Unit,
     onSelectDefaultMode: (AdBlockMode) -> Unit,
     onToggleCosmetic: (Boolean) -> Unit,
     onToggleBlockPopups: (Boolean) -> Unit,
+    onToggleStrictRedirect: (Boolean) -> Unit = {},
+    onToggleBlockThirdPartyCookies: (Boolean) -> Unit = {},
+    onToggleFilterList: (String, Boolean) -> Unit = { _, _ -> },
+    onSaveCustomFilterUrls: (String) -> Unit = {},
+    onRefreshFilterLists: () -> Unit = {},
     onSaveCustomBlocked: (String) -> Unit,
     onSaveCustomAllowed: (String) -> Unit,
     onImportUbolJson: (String) -> Result<Unit>,
@@ -68,6 +80,9 @@ fun AdBlockerSettingsScreen(
     }
     var allowedInput by remember(config.customAllowedDomains) {
         mutableStateOf(config.customAllowedDomains.sorted().joinToString("\n"))
+    }
+    var customFilterUrlsInput by remember(config.customFilterListUrls) {
+        mutableStateOf(config.customFilterListUrls.sorted().joinToString("\n"))
     }
     var jsonInput by remember(config.filteringModesJson) {
         mutableStateOf(config.toUbolSettingsJson())
@@ -290,9 +305,105 @@ fun AdBlockerSettingsScreen(
                             checked = config.blockPopups,
                             onCheckedChange = onToggleBlockPopups,
                         )
+                        HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+                        ToggleRow(
+                            title = "Strict Anti-Redirect Guard",
+                            subtitle = "Tahan redirect lintas domain tanpa klik link asli (ala Stargon).",
+                            checked = config.strictRedirectGuard,
+                            onCheckedChange = onToggleStrictRedirect,
+                        )
+                        HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+                        ToggleRow(
+                            title = "Blokir cookie pihak ketiga",
+                            subtitle = "Otomatis nonaktif di mode Optimal & Ketat (tetap bisa di-whitelist).",
+                            checked = config.blockThirdPartyCookies,
+                            onCheckedChange = onToggleBlockThirdPartyCookies,
+                        )
                     }
                 }
             }
+        }
+
+        // Official filter lists (active across BASIC, OPTIMAL, COMPLETE)
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Filter list resmi (aktif di Dasar, Optimal & Ketat)",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = DanywhereColors.OnSurface.copy(alpha = 0.85f),
+                )
+                FlatPanel(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(0.dp),
+                    ) {
+                        val lastUpdateLabel = if (filterStatus.lastUpdatedMs > 0L) {
+                            SimpleDateFormat("dd MMM HH:mm", Locale.getDefault())
+                                .format(Date(filterStatus.lastUpdatedMs))
+                        } else {
+                            "Belum diperbarui"
+                        }
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = "Aturan aktif: ${filterStatus.stats.networkRuleCount} network · ${filterStatus.stats.popupDomainCount} popup · ${filterStatus.stats.globalCosmeticCount + filterStatus.stats.cosmeticDomainCount} kosmetik",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = DanywhereColors.OnSurface,
+                            )
+                            Text(
+                                text = "List termuat: ${filterStatus.loadedListCount} · Update terakhir: $lastUpdateLabel",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = DanywhereColors.OnSurfaceMuted,
+                            )
+                            ActionChip(
+                                label = if (isRefreshingFilters) "Memperbarui..." else "Perbarui Filter List",
+                                icon = Icons.Rounded.RestartAlt,
+                                accent = true,
+                                onClick = {
+                                    if (!isRefreshingFilters) {
+                                        onRefreshFilterLists()
+                                        feedbackError = false
+                                        feedbackMessage = "Memperbarui filter list di background..."
+                                    }
+                                },
+                            )
+                        }
+                        FilterListRepository.OFFICIAL_LISTS.forEach { src ->
+                            HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+                            ToggleRow(
+                                title = src.title,
+                                subtitle = src.url.substringAfter("://").substringBefore('/'),
+                                checked = src.id in config.enabledFilterListIds,
+                                onCheckedChange = { checked -> onToggleFilterList(src.id, checked) },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Custom filter list URLs
+        item {
+            DomainEditorPanel(
+                title = "URL Filter List tambahan (satu per baris)",
+                subtitle = "Format EasyList/AdGuard/uBlock (.txt) dari sumber pilihanmu.",
+                value = customFilterUrlsInput,
+                placeholder = "https://example.com/custom-filters.txt",
+                buttonLabel = "Simpan URL filter",
+                onValueChange = { customFilterUrlsInput = it },
+                onSave = {
+                    onSaveCustomFilterUrls(customFilterUrlsInput)
+                    feedbackError = false
+                    feedbackMessage = "URL filter list disimpan."
+                },
+            )
         }
 
         // Custom allowlist / whitelist
