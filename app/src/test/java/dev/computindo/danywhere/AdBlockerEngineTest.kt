@@ -209,7 +209,8 @@ class AdBlockerEngineTest {
 
         // Conditional $document$third-party must NOT land in unconditional documentDomains
         assertFalse(compiled.isDomainDocumentBlocked("cond-doc.example.com"))
-        assertTrue(engine.shouldBlockPopupNavigation("https://cond-doc.example.com/land", "https://other.example.com", isPopupWindow = false))
+        assertFalse(engine.shouldBlockPopupNavigation("https://cond-doc.example.com/land", "https://other.example.com", isPopupWindow = false))
+        assertTrue(engine.shouldBlockPopupNavigation("https://cond-doc.example.com/land", "https://other.example.net", isPopupWindow = false))
 
         // Per-list quota preserves later lists (ABPindo)
         val builder = FilterRuleParser.Builder()
