@@ -5,6 +5,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import dev.computindo.danywhere.download.SaveDestination
@@ -12,6 +13,19 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "danywhere_settings")
+
+enum class ShareActionMode(val key: String) {
+    INSTANT_BACKGROUND("instant_background"),
+    QUICK_OVERLAY_SHEET("quick_overlay_sheet"),
+    OPEN_APP_AUTO_DOWNLOAD("open_app_auto_download"),
+    ;
+
+    companion object {
+        fun fromKey(raw: String?): ShareActionMode =
+            entries.firstOrNull { it.key.equals(raw?.trim(), ignoreCase = true) }
+                ?: INSTANT_BACKGROUND
+    }
+}
 
 data class AppSettings(
     val serverUrl: String = "",
@@ -35,6 +49,10 @@ data class AppSettings(
     val adBlockCustomBlocked: String = "",
     val adBlockCustomAllowed: String = "",
     val appLanguage: String = AppLocaleApplier.LANG_SYSTEM,
+    val shareActionMode: ShareActionMode = ShareActionMode.INSTANT_BACKGROUND,
+    val autoCheckUpdatesEnabled: Boolean = true,
+    val lastUpdateCheckAt: Long = 0L,
+    val lastNotifiedVersion: String = "",
 )
 
 class SettingsRepository(private val dataStore: DataStore<Preferences>) {
@@ -61,6 +79,10 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
             adBlockCustomBlocked = prefs[KEY_ADBLOCK_CUSTOM_BLOCKED].orEmpty(),
             adBlockCustomAllowed = prefs[KEY_ADBLOCK_CUSTOM_ALLOWED].orEmpty(),
             appLanguage = AppLocaleApplier.normalizeLanguageTag(prefs[KEY_APP_LANGUAGE]),
+            shareActionMode = ShareActionMode.fromKey(prefs[KEY_SHARE_ACTION_MODE]),
+            autoCheckUpdatesEnabled = prefs[KEY_AUTO_CHECK_UPDATES] ?: true,
+            lastUpdateCheckAt = prefs[KEY_LAST_UPDATE_CHECK_AT] ?: 0L,
+            lastNotifiedVersion = prefs[KEY_LAST_NOTIFIED_VERSION].orEmpty(),
         )
     }
 
@@ -163,6 +185,22 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
         dataStore.edit { it[KEY_APP_LANGUAGE] = AppLocaleApplier.normalizeLanguageTag(tag) }
     }
 
+    suspend fun setShareActionMode(mode: ShareActionMode) {
+        dataStore.edit { it[KEY_SHARE_ACTION_MODE] = mode.key }
+    }
+
+    suspend fun setAutoCheckUpdatesEnabled(enabled: Boolean) {
+        dataStore.edit { it[KEY_AUTO_CHECK_UPDATES] = enabled }
+    }
+
+    suspend fun setLastUpdateCheckAt(timestampMs: Long) {
+        dataStore.edit { it[KEY_LAST_UPDATE_CHECK_AT] = timestampMs }
+    }
+
+    suspend fun setLastNotifiedVersion(versionTag: String) {
+        dataStore.edit { it[KEY_LAST_NOTIFIED_VERSION] = versionTag.trim() }
+    }
+
     suspend fun resetAdBlockDefaults() {
         dataStore.edit {
             it[KEY_ADBLOCK_ENABLED] = true
@@ -202,6 +240,10 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
         private val KEY_ADBLOCK_CUSTOM_BLOCKED = stringPreferencesKey("adblock_custom_blocked")
         private val KEY_ADBLOCK_CUSTOM_ALLOWED = stringPreferencesKey("adblock_custom_allowed")
         private val KEY_APP_LANGUAGE = stringPreferencesKey("app_language")
+        private val KEY_SHARE_ACTION_MODE = stringPreferencesKey("share_action_mode")
+        private val KEY_AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates")
+        private val KEY_LAST_UPDATE_CHECK_AT = longPreferencesKey("last_update_check_at")
+        private val KEY_LAST_NOTIFIED_VERSION = stringPreferencesKey("last_notified_version")
 
         fun create(context: Context): SettingsRepository = SettingsRepository(context.dataStore)
     }

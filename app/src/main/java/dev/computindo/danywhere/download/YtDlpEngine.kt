@@ -92,6 +92,7 @@ class YtDlpEngine(private val context: Context) {
     }
 
     private fun extractSafeFormatHeaders(headers: Map<String, String>?): Map<String, String> {
+        // Strip Cookie/Authorization here; same-site cookies are re-attached by DownloadService.resolveStreamHeaders().
         if (headers.isNullOrEmpty()) return emptyMap()
         return buildMap<String, String> {
             for ((key, value) in headers) {

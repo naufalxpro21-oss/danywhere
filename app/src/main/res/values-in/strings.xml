@@ -1,7 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Danywhere</string>
-
     <!-- Navigation -->
     <string name="nav_home">Home</string>
     <string name="nav_browser">Browser</string>
@@ -224,4 +222,94 @@
     <string name="bg_done_btn">Selesai &amp; lanjut</string>
     <string name="bg_btn_done">Berhasil</string>
     <string name="bg_btn_active">Aktif</string>
+
+    <!-- Batch A: Localization Cleanup -->
+    <string name="save_title_media">Simpan media</string>
+    <string name="save_title_video">Simpan video</string>
+    <string name="save_title_photos_fmt">Simpan %1$d foto</string>
+    <string name="status_not_checked">Belum dicek</string>
+    <string name="status_checking">Mengecek…</string>
+    <string name="status_init_failed_fmt">Gagal init: %1$s</string>
+    <string name="label_local_audio">Audio lokal</string>
+    <string name="label_local_file">File lokal</string>
+    <string name="label_transcript_fmt">Transkrip %1$s</string>
+    <string name="error_invalid_link">Link tidak valid. Tempel link http/https yang benar dulu.</string>
+    <string name="error_invalid_url_curl">URL atau perintah cURL tidak valid.</string>
+    <string name="error_shared_link_invalid">Link yang dibagikan tidak valid.</string>
+    <string name="error_threads_unavailable">Media Threads tidak ditemukan atau akses ditolak.</string>
+    <string name="error_tiktok_slideshow">Foto slideshow TikTok belum bisa diambil. Coba buka lewat tab Browser.</string>
+    <string name="error_ig_session_rejected_fmt">Sesi login Instagram aktif, tapi media tetap ditolak (%1$s). Coba buka lewat tab Browser.</string>
+    <string name="error_ig_session_restricted">Sesi login Instagram aktif, tapi konten ini tetap dibatasi. Coba buka lewat tab Browser atau cek apakah akun sudah follow.</string>
+    <string name="error_platform_session_rejected_fmt">Sesi login %1$s sudah aktif, tapi %1$s tetap menolak akses ke konten ini. Coba buka lewat tab Browser.</string>
+    <string name="error_photo_carousel_unavailable">Post ini berupa foto/carousel yang belum bisa diambil otomatis. Coba buka lewat tab Browser.</string>
+    <string name="error_ig_login_required">Sesi login Instagram belum aktif. Login dulu di Setelan → Akun terhubung.</string>
+    <string name="error_carousel_download_failed">Gagal download foto. Coba login ulang atau buka lewat tab Browser.</string>
+    <string name="status_fetching_media_fmt">Lagi ambil info media dari %1$s…</string>
+    <string name="status_saving_photos_fmt">Menyimpan %1$d foto…</string>
+    <string name="status_opening_browser">Membuka link di Browser…</string>
+    <string name="status_share_ready_fmt">Link %1$s siap — ketuk Download atau Transkrip.</string>
+    <string name="status_download_started_fmt">Download dimulai: %1$s</string>
+    <string name="status_photos_saved_fmt">%1$d foto tersimpan di %2$s</string>
+    <string name="status_default_folder_updated">Folder download default diperbarui.</string>
+    <string name="status_retrying_download">Mengulang download…</string>
+    <string name="status_exported_fmt">Disimpan sebagai .%1$s di %2$s</string>
+    <string name="status_login_saved_fmt">Login %1$s tersimpan.</string>
+    <string name="error_export_failed_fmt">Gagal export: %1$s</string>
+    <string name="error_keystore_encrypt">Gagal enkripsi API key di Keystore.</string>
+    <string name="error_server_unreachable">tidak bisa dijangkau</string>
+    <string name="error_server_test_fmt">Gagal: %1$s</string>
+    <string name="status_server_config_saved">Setelan server &amp; API key tersimpan.</string>
+    <string name="status_server_url_saved">URL server tersimpan.</string>
+    <string name="status_server_connected_fmt">Terhubung (%1$d ms)%2$s</string>
+    <string name="status_logout_done_fmt">Logout %1$s selesai.</string>
+    <string name="status_incognito_on">Mode Incognito aktif (no cache).</string>
+    <string name="status_incognito_off">Mode Incognito dimatikan.</string>
+    <string name="notif_preparing_download">Menyiapkan download…</string>
+    <string name="notif_stream_failed">Gagal download stream</string>
+    <string name="notif_channel_downloads">Unduhan</string>
+    <string name="notif_channel_updates">Pembaruan aplikasi</string>
+
+    <!-- Share & ShareReceiverActivity -->
+    <string name="share_link_label_fmt">Link %1$s</string>
+    <string name="share_action_download">Download</string>
+    <string name="share_action_transcribe">Transkrip</string>
+    <string name="share_overlay_loading">Mengambil info media…</string>
+    <string name="share_overlay_no_options">Tidak ada format yang bisa diunduh.</string>
+    <string name="share_bg_started_fmt">Mengunduh %1$s…</string>
+    <string name="share_bg_failed_title">Gagal memproses link</string>
+    <string name="share_bg_login_needed_fmt">Login %1$s di Danywhere untuk mengunduh link ini.</string>
+    <string name="share_bg_carousel_tap">Post ini berisi foto. Ketuk untuk memilih di Danywhere.</string>
+    <string name="settings_share_mode_title">Aksi link yang dibagikan</string>
+    <string name="settings_share_mode_dialog_title">Saat membagikan link ke Danywhere</string>
+    <string name="share_mode_instant_title">Unduh langsung di background</string>
+    <string name="share_mode_instant_desc">Langsung ambil info dan unduh di background tanpa membuka full app.</string>
+    <string name="share_mode_overlay_title">Overlay sheet ringkas</string>
+    <string name="share_mode_overlay_desc">Tampilkan pilihan kualitas ringkas di atas aplikasi pengirim.</string>
+    <string name="share_mode_open_app_title">Buka app &amp; auto-download</string>
+    <string name="share_mode_open_app_desc">Buka Danywhere lalu otomatis ambil dan mulai download.</string>
+
+    <!-- Auto-Update Notification & Settings -->
+    <string name="settings_update_auto_title">Cek update otomatis</string>
+    <string name="settings_update_auto_subtitle">Cek GitHub Releases tiap 6 jam di latar belakang.</string>
+    <string name="update_status_available_fmt">Tersedia versi %1$s</string>
+    <string name="update_status_uptodate_fmt">Sudah versi terbaru (v%1$s).</string>
+    <string name="update_dialog_title_fmt">Update %1$s tersedia</string>
+    <string name="update_dialog_notes_fallback">Rilis terbaru siap dipasang.</string>
+    <string name="update_dialog_body_fmt">Ukuran: %1$s (download paralel 6 koneksi)\n\n%2$s</string>
+    <string name="update_dialog_confirm">Download &amp; pasang</string>
+    <string name="update_dialog_later">Nanti</string>
+    <string name="update_perm_install_hint">Izinkan instal dari sumber tidak dikenal, lalu ketuk Download lagi.</string>
+    <string name="update_status_preparing">Menyiapkan download paralel…</string>
+    <string name="update_status_progress_fmt">%1$d%% • %2$s/s (%3$d koneksi)</string>
+    <string name="update_status_ready_fmt">APK siap dipasang (%1$s).</string>
+    <string name="update_error_installer_fmt">Gagal membuka installer: %1$s</string>
+    <string name="update_error_download_fmt">Gagal unduh APK: %1$s</string>
+    <string name="update_notif_title_fmt">Danywhere %1$s tersedia</string>
+    <string name="update_notif_body">Ketuk untuk melihat atau langsung memasang rilis terbaru.</string>
+    <string name="update_notif_action_install">Pasang Sekarang</string>
+    <string name="update_notif_downloading_title_fmt">Mengunduh %1$s…</string>
+    <string name="update_notif_ready_title_fmt">Siap memasang %1$s</string>
+    <string name="update_notif_ready_body">Ketuk untuk membuka pemasang APK.</string>
+    <string name="update_notif_failed_title">Gagal memperbarui aplikasi</string>
+    <string name="update_notif_perm_needed">Izinkan instal aplikasi dari sumber tidak dikenal untuk menyelesaikan update.</string>
 </resources>

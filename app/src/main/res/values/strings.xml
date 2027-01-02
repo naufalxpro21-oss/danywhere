@@ -1,7 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Danywhere</string>
-
     <!-- Navigation -->
     <string name="nav_home">Home</string>
     <string name="nav_browser">Browser</string>
@@ -224,4 +222,94 @@
     <string name="bg_done_btn">Finish &amp; continue</string>
     <string name="bg_btn_done">Granted</string>
     <string name="bg_btn_active">Active</string>
+
+    <!-- Batch A: Localization Cleanup -->
+    <string name="save_title_media">Save media</string>
+    <string name="save_title_video">Save video</string>
+    <string name="save_title_photos_fmt">Save %1$d photos</string>
+    <string name="status_not_checked">Not checked yet</string>
+    <string name="status_checking">Checking…</string>
+    <string name="status_init_failed_fmt">Init failed: %1$s</string>
+    <string name="label_local_audio">Local audio</string>
+    <string name="label_local_file">Local file</string>
+    <string name="label_transcript_fmt">Transcript %1$s</string>
+    <string name="error_invalid_link">Invalid link. Paste a valid http/https link first.</string>
+    <string name="error_invalid_url_curl">Invalid URL or cURL command.</string>
+    <string name="error_shared_link_invalid">The shared link is not valid.</string>
+    <string name="error_threads_unavailable">Threads media not found or access denied.</string>
+    <string name="error_tiktok_slideshow">Could not fetch TikTok slideshow photos yet. Try opening in Browser.</string>
+    <string name="error_ig_session_rejected_fmt">Instagram login session is active, but media was rejected (%1$s). Try opening in Browser.</string>
+    <string name="error_ig_session_restricted">Instagram login session is active, but this content is still restricted. Try opening in Browser or check if the account follows it.</string>
+    <string name="error_platform_session_rejected_fmt">%1$s login session is active, but %1$s still denied access. Try opening in Browser.</string>
+    <string name="error_photo_carousel_unavailable">This photo/carousel post cannot be fetched automatically yet. Try opening in Browser.</string>
+    <string name="error_ig_login_required">Instagram login session is not active. Log in under Settings → Connected accounts.</string>
+    <string name="error_carousel_download_failed">Failed to download photos. Try logging in again or open in Browser.</string>
+    <string name="status_fetching_media_fmt">Fetching media info from %1$s…</string>
+    <string name="status_saving_photos_fmt">Saving %1$d photos…</string>
+    <string name="status_opening_browser">Opening link in Browser…</string>
+    <string name="status_share_ready_fmt">%1$s link ready — tap Download or Transcribe.</string>
+    <string name="status_download_started_fmt">Download started: %1$s</string>
+    <string name="status_photos_saved_fmt">%1$d photos saved to %2$s</string>
+    <string name="status_default_folder_updated">Default download folder updated.</string>
+    <string name="status_retrying_download">Retrying download…</string>
+    <string name="status_exported_fmt">Saved as .%1$s in %2$s</string>
+    <string name="status_login_saved_fmt">%1$s login saved.</string>
+    <string name="error_export_failed_fmt">Export failed: %1$s</string>
+    <string name="error_keystore_encrypt">Failed to encrypt API key in Keystore.</string>
+    <string name="error_server_unreachable">unreachable</string>
+    <string name="error_server_test_fmt">Failed: %1$s</string>
+    <string name="status_server_config_saved">Server settings &amp; API key saved.</string>
+    <string name="status_server_url_saved">Server URL saved.</string>
+    <string name="status_server_connected_fmt">Connected (%1$d ms)%2$s</string>
+    <string name="status_logout_done_fmt">Logged out of %1$s.</string>
+    <string name="status_incognito_on">Incognito mode enabled (no cache).</string>
+    <string name="status_incognito_off">Incognito mode disabled.</string>
+    <string name="notif_preparing_download">Preparing download…</string>
+    <string name="notif_stream_failed">Failed to download stream</string>
+    <string name="notif_channel_downloads">Downloads</string>
+    <string name="notif_channel_updates">App updates</string>
+
+    <!-- Share & ShareReceiverActivity -->
+    <string name="share_link_label_fmt">%1$s link</string>
+    <string name="share_action_download">Download</string>
+    <string name="share_action_transcribe">Transcribe</string>
+    <string name="share_overlay_loading">Fetching media details…</string>
+    <string name="share_overlay_no_options">No downloadable formats found.</string>
+    <string name="share_bg_started_fmt">Downloading %1$s…</string>
+    <string name="share_bg_failed_title">Share download failed</string>
+    <string name="share_bg_login_needed_fmt">Log in to %1$s in Danywhere to download this link.</string>
+    <string name="share_bg_carousel_tap">This post contains photos. Tap to choose items in Danywhere.</string>
+    <string name="settings_share_mode_title">Share link action</string>
+    <string name="settings_share_mode_dialog_title">When sharing a link to Danywhere</string>
+    <string name="share_mode_instant_title">Instant background download</string>
+    <string name="share_mode_instant_desc">Fetch and start downloading immediately without opening the full app.</string>
+    <string name="share_mode_overlay_title">Quick overlay sheet</string>
+    <string name="share_mode_overlay_desc">Show a compact quality picker over the current app.</string>
+    <string name="share_mode_open_app_title">Open app &amp; auto-download</string>
+    <string name="share_mode_open_app_desc">Open Danywhere and automatically fetch and start downloading.</string>
+
+    <!-- Auto-Update Notification & Settings -->
+    <string name="settings_update_auto_title">Auto-check for updates</string>
+    <string name="settings_update_auto_subtitle">Check GitHub Releases every 6 hours in the background.</string>
+    <string name="update_status_available_fmt">Version %1$s available</string>
+    <string name="update_status_uptodate_fmt">Already up to date (v%1$s).</string>
+    <string name="update_dialog_title_fmt">Update %1$s available</string>
+    <string name="update_dialog_notes_fallback">Latest release is ready to install.</string>
+    <string name="update_dialog_body_fmt">Size: %1$s (6-connection parallel download)\n\n%2$s</string>
+    <string name="update_dialog_confirm">Download &amp; install</string>
+    <string name="update_dialog_later">Later</string>
+    <string name="update_perm_install_hint">Allow installing from unknown sources, then tap Download again.</string>
+    <string name="update_status_preparing">Preparing parallel download…</string>
+    <string name="update_status_progress_fmt">%1$d%% • %2$s/s (%3$d connections)</string>
+    <string name="update_status_ready_fmt">APK ready to install (%1$s).</string>
+    <string name="update_error_installer_fmt">Failed to open installer: %1$s</string>
+    <string name="update_error_download_fmt">Failed to download APK: %1$s</string>
+    <string name="update_notif_title_fmt">Danywhere %1$s available</string>
+    <string name="update_notif_body">Tap to review or install the latest release.</string>
+    <string name="update_notif_action_install">Install Now</string>
+    <string name="update_notif_downloading_title_fmt">Downloading %1$s…</string>
+    <string name="update_notif_ready_title_fmt">Ready to install %1$s</string>
+    <string name="update_notif_ready_body">Tap to open the installer.</string>
+    <string name="update_notif_failed_title">Update failed</string>
+    <string name="update_notif_perm_needed">Allow installing unknown apps to finish the update.</string>
 </resources>

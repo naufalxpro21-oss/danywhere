@@ -110,8 +110,10 @@ object AppUpdater {
         raw.trim().removePrefix("v").removePrefix("V").substringBefore("-").trim()
 
     fun isNewerVersion(currentVersion: String, remoteTag: String): Boolean {
-        val cur = normalizeVersion(currentVersion).split(".").mapNotNull { it.toIntOrNull() }
-        val rem = normalizeVersion(remoteTag).split(".").mapNotNull { it.toIntOrNull() }
+        val curClean = currentVersion.trim().removePrefix("v").removePrefix("V")
+        val remClean = remoteTag.trim().removePrefix("v").removePrefix("V")
+        val cur = normalizeVersion(curClean).split(".").mapNotNull { it.toIntOrNull() }
+        val rem = normalizeVersion(remClean).split(".").mapNotNull { it.toIntOrNull() }
         if (cur.isEmpty() || rem.isEmpty()) return false
         val maxLen = maxOf(cur.size, rem.size)
         for (i in 0 until maxLen) {
@@ -119,7 +121,9 @@ object AppUpdater {
             val r = rem.getOrElse(i) { 0 }
             if (r != c) return r > c
         }
-        return false
+        val curIsPreRelease = curClean.contains("-")
+        val remIsPreRelease = remClean.contains("-")
+        return curIsPreRelease && !remIsPreRelease
     }
 
     fun parseLatestRelease(jsonText: String): AppReleaseInfo? {

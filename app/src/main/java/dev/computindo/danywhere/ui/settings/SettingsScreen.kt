@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.ManageAccounts
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Visibility
@@ -60,6 +61,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.computindo.danywhere.R
 import dev.computindo.danywhere.data.settings.AppLocaleApplier
+import dev.computindo.danywhere.data.settings.ShareActionMode
 import dev.computindo.danywhere.download.Platform
 import dev.computindo.danywhere.ui.components.FlatPanel
 import dev.computindo.danywhere.ui.theme.DanywhereColors
@@ -118,6 +120,10 @@ fun SettingsScreen(
     browserCacheSizeLabel: String? = null,
     appLanguage: String = AppLocaleApplier.LANG_SYSTEM,
     onSelectLanguage: (String) -> Unit = {},
+    shareActionMode: ShareActionMode = ShareActionMode.INSTANT_BACKGROUND,
+    onSelectShareActionMode: (ShareActionMode) -> Unit = {},
+    autoCheckUpdatesEnabled: Boolean = true,
+    onToggleAutoCheckUpdates: (Boolean) -> Unit = {},
     adBlockFilterCount: Int = 0,
     backgroundReady: Boolean = false,
     hasUpdateAvailable: Boolean = false,
@@ -126,6 +132,7 @@ fun SettingsScreen(
     modifier: Modifier = Modifier,
 ) {
     var showLanguageDialog by remember { mutableStateOf(false) }
+    var showShareModeDialog by remember { mutableStateOf(false) }
 
     when (activeSubRoute) {
         SettingsSubRoute.ConnectedAccounts -> {
@@ -184,6 +191,8 @@ fun SettingsScreen(
                 appUpdateProgressPercent = appUpdateProgressPercent,
                 isCheckingAppUpdate = isCheckingAppUpdate,
                 isDownloadingAppUpdate = isDownloadingAppUpdate,
+                autoCheckUpdatesEnabled = autoCheckUpdatesEnabled,
+                onToggleAutoCheckUpdates = onToggleAutoCheckUpdates,
                 onCheckAppUpdate = onCheckAppUpdate,
                 onBack = { onNavigateSubRoute(SettingsSubRoute.None) },
                 modifier = modifier,
@@ -207,6 +216,11 @@ fun SettingsScreen(
         AppLocaleApplier.LANG_ID -> stringResource(R.string.settings_language_id)
         AppLocaleApplier.LANG_EN -> stringResource(R.string.settings_language_en)
         else -> stringResource(R.string.settings_language_system)
+    }
+    val activeShareModeLabel = when (shareActionMode) {
+        ShareActionMode.INSTANT_BACKGROUND -> stringResource(R.string.share_mode_instant_title)
+        ShareActionMode.QUICK_OVERLAY_SHEET -> stringResource(R.string.share_mode_overlay_title)
+        ShareActionMode.OPEN_APP_AUTO_DOWNLOAD -> stringResource(R.string.share_mode_open_app_title)
     }
     val connectedCount = connectedAccounts.count { it.isLoggedIn }
     val accountsSubtitle = if (connectedCount == 0) {
@@ -278,6 +292,13 @@ fun SettingsScreen(
                         subtitle = activeLanguageLabel,
                         accentColor = DanywhereColors.AuroraCyan,
                         onClick = { showLanguageDialog = true },
+                    ),
+                    SettingsRowItem(
+                        icon = Icons.Rounded.Share,
+                        title = stringResource(R.string.settings_share_mode_title),
+                        subtitle = activeShareModeLabel,
+                        accentColor = DanywhereColors.AuroraViolet,
+                        onClick = { showShareModeDialog = true },
                     ),
                 ),
             )
@@ -394,6 +415,108 @@ fun SettingsScreen(
             },
         )
     }
+
+    if (showShareModeDialog) {
+        ShareActionModePickerDialog(
+            currentMode = shareActionMode,
+            onDismiss = { showShareModeDialog = false },
+            onSelect = { mode ->
+                showShareModeDialog = false
+                onSelectShareActionMode(mode)
+            },
+        )
+    }
+}
+
+@Composable
+private fun ShareActionModePickerDialog(
+    currentMode: ShareActionMode,
+    onDismiss: () -> Unit,
+    onSelect: (ShareActionMode) -> Unit,
+) {
+    val options = listOf(
+        Triple(
+            ShareActionMode.INSTANT_BACKGROUND,
+            stringResource(R.string.share_mode_instant_title),
+            stringResource(R.string.share_mode_instant_desc),
+        ),
+        Triple(
+            ShareActionMode.QUICK_OVERLAY_SHEET,
+            stringResource(R.string.share_mode_overlay_title),
+            stringResource(R.string.share_mode_overlay_desc),
+        ),
+        Triple(
+            ShareActionMode.OPEN_APP_AUTO_DOWNLOAD,
+            stringResource(R.string.share_mode_open_app_title),
+            stringResource(R.string.share_mode_open_app_desc),
+        ),
+    )
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = DanywhereColors.Surface,
+        titleContentColor = DanywhereColors.OnBackground,
+        title = {
+            Text(
+                text = stringResource(R.string.settings_share_mode_dialog_title),
+                style = MaterialTheme.typography.titleLarge,
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                options.forEach { (mode, title, desc) ->
+                    val selected = mode == currentMode
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 56.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(
+                                if (selected) DanywhereColors.AuroraCyan.copy(alpha = 0.14f)
+                                else DanywhereColors.SurfaceContainer.copy(alpha = 0.7f),
+                            )
+                            .border(
+                                1.dp,
+                                if (selected) DanywhereColors.AuroraCyan.copy(alpha = 0.45f)
+                                else DanywhereColors.Outline.copy(alpha = 0.5f),
+                                RoundedCornerShape(14.dp),
+                            )
+                            .clickable { onSelect(mode) }
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Icon(
+                            imageVector = if (selected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                            contentDescription = null,
+                            tint = if (selected) DanywhereColors.AuroraCyan else DanywhereColors.OnSurfaceMuted,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = title,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = if (selected) DanywhereColors.OnBackground else DanywhereColors.OnSurface,
+                            )
+                            Text(
+                                text = desc,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = DanywhereColors.OnSurfaceMuted,
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(
+                    text = stringResource(R.string.action_close),
+                    color = DanywhereColors.AuroraCyan,
+                )
+            }
+        },
+    )
 }
 
 @Composable
@@ -931,6 +1054,8 @@ private fun AppUpdateSubScreen(
     appUpdateProgressPercent: Int?,
     isCheckingAppUpdate: Boolean,
     isDownloadingAppUpdate: Boolean,
+    autoCheckUpdatesEnabled: Boolean,
+    onToggleAutoCheckUpdates: (Boolean) -> Unit,
     onCheckAppUpdate: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
@@ -997,6 +1122,44 @@ private fun AppUpdateSubScreen(
                         accent = true,
                         onClick = onCheckAppUpdate,
                         modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+        }
+
+        item {
+            FlatPanel(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(22.dp),
+                borderColor = DanywhereColors.Outline.copy(alpha = 0.65f),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onToggleAutoCheckUpdates(!autoCheckUpdatesEnabled) }
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = stringResource(R.string.settings_update_auto_title),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = DanywhereColors.OnBackground,
+                        )
+                        Text(
+                            text = stringResource(R.string.settings_update_auto_subtitle),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = DanywhereColors.OnSurfaceMuted,
+                        )
+                    }
+                    Switch(
+                        checked = autoCheckUpdatesEnabled,
+                        onCheckedChange = onToggleAutoCheckUpdates,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = DanywhereColors.Background,
+                            checkedTrackColor = DanywhereColors.AuroraCyan,
+                        ),
                     )
                 }
             }

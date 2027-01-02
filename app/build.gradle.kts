@@ -14,8 +14,9 @@ android {
         applicationId = "dev.computindo.danywhere"
         minSdk = 31
         targetSdk = 35
-        versionCode = 15
-        versionName = "0.1.14"
+        versionCode = 16
+        versionName = "0.1.15-beta.1"
+        resValue("string", "app_name", "Danywhere")
 
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -51,6 +52,9 @@ android {
             }
         }
         debug {
+            applicationIdSuffix = ".debug"
+            versionNameSuffix = "-dev"
+            resValue("string", "app_name", "Danywhere Dev")
             isMinifyEnabled = false
         }
     }
@@ -112,6 +116,7 @@ dependencies {
     implementation(libs.androidx.room.ktx)
     ksp(libs.androidx.room.compiler)
     implementation(libs.androidx.datastore.preferences)
+    implementation(libs.androidx.work.runtime.ktx)
 
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.okhttp)

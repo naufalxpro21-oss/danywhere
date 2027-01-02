@@ -122,6 +122,8 @@ object LinkParser {
 
     fun shouldOpenInBrowser(platform: Platform): Boolean = platform == Platform.WEB
 
+    fun shouldOpenInBrowser(url: String): Boolean = shouldOpenInBrowser(detectPlatform(url))
+
     fun parse(rawText: String): ParsedLink? {
         val url = extractUrl(rawText) ?: return null
         return ParsedLink(url = url, platform = detectPlatform(url))

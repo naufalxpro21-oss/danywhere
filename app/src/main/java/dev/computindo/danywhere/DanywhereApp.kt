@@ -14,9 +14,11 @@ import dev.computindo.danywhere.sniffer.StreamDetector
 import dev.computindo.danywhere.transcribe.AndroidKeystoreCodec
 import dev.computindo.danywhere.transcribe.CipherCodec
 import dev.computindo.danywhere.transcribe.TranscriptionClient
+import dev.computindo.danywhere.update.UpdateCheckScheduler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 class DanywhereApp : Application() {
@@ -64,6 +66,18 @@ class DanywhereApp : Application() {
         transcriptionClient = TranscriptionClient()
         appScope.launch {
             runCatching { ytDlpEngine.ensureInitialized() }
+            runCatching {
+                val enabled = settingsRepository.settings.first().autoCheckUpdatesEnabled
+                if (enabled) {
+                    UpdateCheckScheduler.schedule(this@DanywhereApp)
+                } else {
+                    UpdateCheckScheduler.cancel(this@DanywhereApp)
+                }
+            }
         }
+    }
+
+    fun launchBackground(block: suspend CoroutineScope.() -> Unit) {
+        appScope.launch(block = block)
     }
 }

@@ -2,17 +2,13 @@ package dev.computindo.danywhere
 
 import android.Manifest
 import android.app.Activity
-import android.app.PendingIntent
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import androidx.core.app.NotificationCompat
-import androidx.core.app.NotificationManagerCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -69,23 +65,17 @@ import dev.computindo.danywhere.download.DownloadFormatOption
 import dev.computindo.danywhere.download.DownloadService
 import dev.computindo.danywhere.download.FormatSelector
 import dev.computindo.danywhere.download.LinkParser
+import dev.computindo.danywhere.download.LinkResolveResult
 import dev.computindo.danywhere.download.LoginRequiredException
+import dev.computindo.danywhere.download.MediaDownloadCoordinator
 import dev.computindo.danywhere.download.MediaMetadata
 import dev.computindo.danywhere.download.MediaStoreSaver
-import dev.computindo.danywhere.download.NotificationThumbnailHelper
 import dev.computindo.danywhere.download.ParsedLink
 import dev.computindo.danywhere.download.Platform
 import dev.computindo.danywhere.download.SaveDestination
 import dev.computindo.danywhere.download.SaveTarget
-import dev.computindo.danywhere.download.YtDlpEngine
-import dev.computindo.danywhere.download.network.SafeRedirectInterceptor
 import dev.computindo.danywhere.download.platform.CarouselMediaItem
 import dev.computindo.danywhere.download.platform.CarouselResult
-import dev.computindo.danywhere.download.platform.InstagramApiClient
-import dev.computindo.danywhere.download.platform.InstagramWebViewExtractor
-import dev.computindo.danywhere.download.platform.ThreadsExtractor
-import dev.computindo.danywhere.download.platform.TikTokWebViewExtractor
-import dev.computindo.danywhere.download.platform.XExtractor
 import dev.computindo.danywhere.sniffer.AdBlockConfig
 import dev.computindo.danywhere.sniffer.AdBlockMode
 import dev.computindo.danywhere.sniffer.FilterListRepository
@@ -106,6 +96,8 @@ import dev.computindo.danywhere.ui.download.SaveDestinationSheet
 import dev.computindo.danywhere.update.AppReleaseInfo
 import dev.computindo.danywhere.update.AppUpdater
 import dev.computindo.danywhere.update.UpdateCheckResult
+import dev.computindo.danywhere.update.UpdateCheckScheduler
+import dev.computindo.danywhere.update.UpdateNotificationManager
 import dev.computindo.danywhere.ui.history.HistoryScreen
 import dev.computindo.danywhere.ui.history.HistoryUiState
 import dev.computindo.danywhere.ui.history.HistoryViewModel
@@ -118,6 +110,7 @@ import dev.computindo.danywhere.ui.settings.AdBlockerSettingsScreen
 import dev.computindo.danywhere.ui.settings.ConnectedAccountState
 import dev.computindo.danywhere.ui.settings.SettingsScreen
 import dev.computindo.danywhere.ui.settings.SettingsSubRoute
+import dev.computindo.danywhere.ui.share.ShareReceiverActivity
 import dev.computindo.danywhere.ui.share.ShareSheet
 import dev.computindo.danywhere.ui.theme.DanywhereColors
 import dev.computindo.danywhere.ui.theme.DanywhereTheme
@@ -127,14 +120,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
-import okhttp3.Request
 import java.io.File
 import java.util.UUID
-import java.util.concurrent.TimeUnit
 
 class MainActivity : ComponentActivity() {
-    private val incomingSharedText = mutableStateOf<String?>(null)
+    private val incomingBrowserUrl = mutableStateOf<String?>(null)
+    private val incomingAutoFetchUrl = mutableStateOf<String?>(null)
+    private val incomingAutoDownloadUrl = mutableStateOf<String?>(null)
+    private val incomingOpenUpdateCheck = mutableStateOf(false)
 
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(AppLocaleApplier.wrap(newBase))
@@ -144,14 +137,20 @@ class MainActivity : ComponentActivity() {
         installSplashScreen()
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        extractSharedText(intent)
+        handleIncomingIntent(intent)
         val app = application as DanywhereApp
         setContent {
             DanywhereTheme {
                 DanywhereRoot(
                     app = app,
-                    sharedText = incomingSharedText.value,
-                    onConsumeSharedText = { incomingSharedText.value = null },
+                    incomingBrowserUrl = incomingBrowserUrl.value,
+                    onConsumeBrowserUrl = { incomingBrowserUrl.value = null },
+                    incomingAutoFetchUrl = incomingAutoFetchUrl.value,
+                    onConsumeAutoFetchUrl = { incomingAutoFetchUrl.value = null },
+                    incomingAutoDownloadUrl = incomingAutoDownloadUrl.value,
+                    onConsumeAutoDownloadUrl = { incomingAutoDownloadUrl.value = null },
+                    incomingOpenUpdateCheck = incomingOpenUpdateCheck.value,
+                    onConsumeOpenUpdateCheck = { incomingOpenUpdateCheck.value = false },
                 )
             }
         }
@@ -159,25 +158,29 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        extractSharedText(intent)
+        setIntent(intent)
+        handleIncomingIntent(intent)
     }
 
-    private fun extractSharedText(intent: Intent?) {
-        if (intent?.action == Intent.ACTION_SEND && intent.type == "text/plain") {
-            val shared = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim()
-            if (!shared.isNullOrBlank()) {
-                incomingSharedText.value = shared
+    private fun handleIncomingIntent(intent: Intent?) {
+        if (intent == null) return
+        intent.getStringExtra(ShareReceiverActivity.EXTRA_OPEN_BROWSER_URL)
+            ?.trim()?.takeIf { it.isNotBlank() }?.let {
+                incomingBrowserUrl.value = it
             }
+        intent.getStringExtra(ShareReceiverActivity.EXTRA_AUTO_FETCH_URL)
+            ?.trim()?.takeIf { it.isNotBlank() }?.let {
+                incomingAutoFetchUrl.value = it
+            }
+        intent.getStringExtra(ShareReceiverActivity.EXTRA_AUTO_DOWNLOAD_URL)
+            ?.trim()?.takeIf { it.isNotBlank() }?.let {
+                incomingAutoDownloadUrl.value = it
+            }
+        if (intent.getBooleanExtra(UpdateNotificationManager.EXTRA_OPEN_UPDATE_DIALOG, false)) {
+            incomingOpenUpdateCheck.value = true
         }
     }
 }
-
-private val MainTabs = listOf(
-    NavTabItem("home", "Home", Icons.Rounded.Home),
-    NavTabItem("browser", "Browser", Icons.Rounded.Language),
-    NavTabItem("riwayat", "Riwayat", Icons.Rounded.History),
-    NavTabItem("setelan", "Setelan", Icons.Rounded.Settings),
-)
 
 private val LoginPlatforms = listOf(
     Platform.TIKTOK,
@@ -188,16 +191,17 @@ private val LoginPlatforms = listOf(
 )
 
 private sealed interface PendingSaveRequest {
-    val titleLabel: String
     val initialBaseName: String
     val extensionBadge: String
     val isPrefixMode: Boolean
+
+    fun titleLabel(context: Context): String
 
     data class YtDlp(
         val metadata: MediaMetadata,
         val option: DownloadFormatOption,
     ) : PendingSaveRequest {
-        override val titleLabel = "Simpan media"
+        override fun titleLabel(context: Context) = context.getString(R.string.save_title_media)
         override val initialBaseName = metadata.title
         override val extensionBadge = option.outputExt
         override val isPrefixMode = false
@@ -210,8 +214,9 @@ private sealed interface PendingSaveRequest {
         val suggestedName: String,
         val platformLabel: String,
         val thumbnailUrl: String? = null,
+        val sourceUrl: String = streamUrl,
     ) : PendingSaveRequest {
-        override val titleLabel = "Simpan video"
+        override fun titleLabel(context: Context) = context.getString(R.string.save_title_video)
         override val initialBaseName = SaveDestination.stripKnownExtension(suggestedName, "mp4")
         override val extensionBadge = "mp4"
         override val isPrefixMode = false
@@ -221,7 +226,7 @@ private sealed interface PendingSaveRequest {
         val result: CarouselResult,
         val items: List<CarouselMediaItem>,
     ) : PendingSaveRequest {
-        override val titleLabel = "Simpan ${items.size} foto"
+        override fun titleLabel(context: Context) = context.getString(R.string.save_title_photos_fmt, items.size)
         override val initialBaseName = result.title
         override val extensionBadge = items.firstOrNull()?.ext ?: "jpg"
         override val isPrefixMode = true
@@ -231,8 +236,14 @@ private sealed interface PendingSaveRequest {
 @Composable
 private fun DanywhereRoot(
     app: DanywhereApp,
-    sharedText: String?,
-    onConsumeSharedText: () -> Unit,
+    incomingBrowserUrl: String?,
+    onConsumeBrowserUrl: () -> Unit,
+    incomingAutoFetchUrl: String?,
+    onConsumeAutoFetchUrl: () -> Unit,
+    incomingAutoDownloadUrl: String?,
+    onConsumeAutoDownloadUrl: () -> Unit,
+    incomingOpenUpdateCheck: Boolean,
+    onConsumeOpenUpdateCheck: () -> Unit,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -255,16 +266,6 @@ private fun DanywhereRoot(
     val scope = rememberCoroutineScope()
 
     val historyViewModel = remember { HistoryViewModel(app.repository) }
-    val xExtractor = remember { XExtractor() }
-    val safeCarouselClient = remember {
-        OkHttpClient.Builder()
-            .followRedirects(false)
-            .followSslRedirects(false)
-            .addInterceptor(SafeRedirectInterceptor())
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(20, TimeUnit.SECONDS)
-            .build()
-    }
     val settings by app.settingsRepository.settings.collectAsState(initial = AppSettings())
 
     var fetchStatusText by remember { mutableStateOf<String?>(null) }
@@ -306,7 +307,8 @@ private fun DanywhereRoot(
     var serverTestOk by remember { mutableStateOf<Boolean?>(null) }
 
     // Setelan yt-dlp state
-    var ytDlpVersion by remember { mutableStateOf("Belum dicek") }
+    var ytDlpVersion by remember { mutableStateOf<String?>(null) }
+    var ytDlpChecking by remember { mutableStateOf(false) }
     var ytDlpUpdateMessage by remember { mutableStateOf<String?>(null) }
     var isUpdatingYtDlp by remember { mutableStateOf(false) }
 
@@ -495,10 +497,11 @@ private fun DanywhereRoot(
         if (!notificationGranted) requestNotificationPermission()
         scope.launch {
             val id = UUID.randomUUID().toString()
-            val label = uri.lastPathSegment?.substringAfterLast('/')?.ifBlank { "Audio lokal" } ?: "Audio lokal"
+            val fallbackAudio = context.getString(R.string.label_local_audio)
+            val label = uri.lastPathSegment?.substringAfterLast('/')?.ifBlank { fallbackAudio } ?: fallbackAudio
             val entity = TranscriptEntity(
                 id = id,
-                sourceLabel = "File lokal",
+                sourceLabel = context.getString(R.string.label_local_file),
                 title = label,
                 status = JobStatus.QUEUED,
                 progressPercent = 2,
@@ -520,13 +523,13 @@ private fun DanywhereRoot(
     fun startTranscriptionFromUrl(raw: String) {
         val parsed = LinkParser.parse(raw)
         if (parsed == null) {
-            fetchErrorText = "Link tidak valid. Tempel link http/https yang benar dulu."
+            fetchErrorText = context.getString(R.string.error_invalid_link)
             return
         }
         if (!notificationGranted) requestNotificationPermission()
         scope.launch {
             val id = UUID.randomUUID().toString()
-            val title = "Transkrip ${parsed.platform.displayName}"
+            val title = context.getString(R.string.label_transcript_fmt, parsed.platform.displayName)
             val entity = TranscriptEntity(
                 id = id,
                 sourceLabel = parsed.url,
@@ -543,398 +546,90 @@ private fun DanywhereRoot(
     fun fetchLinkMetadata(raw: String) {
         val parsed = LinkParser.parse(raw)
         if (parsed == null) {
-            fetchErrorText = "Link tidak valid. Tempel link http/https yang benar dulu."
+            fetchErrorText = context.getString(R.string.error_invalid_link)
             return
         }
         scope.launch {
             fetchErrorText = null
-            fetchStatusText = "Lagi ambil info media dari ${parsed.platform.displayName}..."
-            val cookieHeader = CookieExporter.exportCookieHeaderForPlatform(parsed.platform)
-            val platformUserAgent = if (
-                parsed.platform == Platform.INSTAGRAM ||
-                parsed.platform == Platform.TIKTOK ||
-                parsed.platform == Platform.THREADS ||
-                parsed.platform == Platform.X
-            ) {
-                CookieExporter.sanitizedUserAgent(context)
-            } else {
-                null
-            }
+            fetchStatusText = context.getString(R.string.status_fetching_media_fmt, parsed.platform.displayName)
             try {
-                if (parsed.platform == Platform.THREADS) {
-                    val unifiedAttempt = runCatching {
-                        app.threadsExtractor.extractUnified(
-                            url = parsed.url,
-                            cookieHeader = cookieHeader,
-                            userAgent = platformUserAgent,
-                            context = context,
+                when (val res = MediaDownloadCoordinator.resolveLink(context, app, raw)) {
+                    LinkResolveResult.InvalidLink -> {
+                        fetchErrorText = context.getString(R.string.error_invalid_link)
+                    }
+                    is LinkResolveResult.DirectStream -> {
+                        pendingSaveRequest = PendingSaveRequest.Stream(
+                            streamUrl = res.streamUrl,
+                            headers = res.headers,
+                            isHls = res.isHls,
+                            suggestedName = res.suggestedName,
+                            platformLabel = res.platform.displayName,
+                            thumbnailUrl = res.thumbnailUrl,
+                            sourceUrl = res.sourceUrl,
                         )
                     }
-                    val unified = unifiedAttempt.getOrNull()
-                    if (unified?.videoMetadata != null) {
-                        val directUrl = unified.directVideoUrl
-                        if (!directUrl.isNullOrBlank() && unified.videoMetadata.options.size == 1) {
-                            val headers = buildMap<String, String> {
-                                putAll(unified.videoHeaders)
-                                if (unified.videoHeaders.keys.none { it.equals("referer", ignoreCase = true) }) {
-                                    put("Referer", ThreadsExtractor.REFERER)
-                                }
-                            }
-                            pendingSaveRequest = PendingSaveRequest.Stream(
-                                streamUrl = directUrl,
-                                headers = headers,
-                                isHls = directUrl.contains(".m3u8", ignoreCase = true),
-                                suggestedName = unified.videoMetadata.title,
-                                platformLabel = "Threads",
-                                thumbnailUrl = unified.videoMetadata.thumbnailUrl,
-                            )
+                    is LinkResolveResult.Metadata -> {
+                        pendingMetadata = res.metadata
+                    }
+                    is LinkResolveResult.Carousel -> {
+                        pendingCarousel = res.result
+                    }
+                    is LinkResolveResult.LoginRequired -> {
+                        loginPrompt = res.error
+                    }
+                    is LinkResolveResult.Error -> {
+                        fetchErrorText = res.message
+                    }
+                }
+            } finally {
+                fetchStatusText = null
+            }
+        }
+    }
+
+    fun autoDownloadFromShare(raw: String) {
+        val parsed = LinkParser.parse(raw)
+        if (parsed == null) {
+            scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.error_shared_link_invalid)) }
+            return
+        }
+        if (!notificationGranted) requestNotificationPermission()
+        selectedRoute = "home"
+        homeLinkText = parsed.url
+        scope.launch {
+            fetchErrorText = null
+            fetchStatusText = context.getString(R.string.status_fetching_media_fmt, parsed.platform.displayName)
+            try {
+                when (val res = MediaDownloadCoordinator.resolveLink(context, app, parsed.url)) {
+                    is LinkResolveResult.DirectStream -> {
+                        val target = MediaDownloadCoordinator.defaultSaveTarget(app)
+                        val name = MediaDownloadCoordinator.enqueueDirectStream(context, app, res, target)
+                        snackbarHostState.showSnackbar(context.getString(R.string.status_download_started_fmt, name))
+                    }
+                    is LinkResolveResult.Metadata -> {
+                        val option = res.metadata.options.firstOrNull { !it.isAudioOnly }
+                            ?: res.metadata.options.firstOrNull()
+                        if (option != null) {
+                            val target = MediaDownloadCoordinator.defaultSaveTarget(app)
+                            val name = MediaDownloadCoordinator.enqueueMetadataDownload(context, app, res.metadata, option, target)
+                            snackbarHostState.showSnackbar(context.getString(R.string.status_download_started_fmt, name))
                         } else {
-                            pendingMetadata = unified.videoMetadata
+                            pendingMetadata = res.metadata
                         }
-                        return@launch
                     }
-                    if (unified?.carousel != null) {
-                        pendingCarousel = unified.carousel
-                        return@launch
+                    is LinkResolveResult.Carousel -> {
+                        pendingCarousel = res.result
                     }
-                    val threadsErr = unifiedAttempt.exceptionOrNull()?.message
-                    val carouselAttempt = runCatching {
-                        app.carouselExtractor.extractPhotos(
-                            url = parsed.url,
-                            platform = Platform.THREADS,
-                            cookieHeader = cookieHeader,
-                            userAgent = platformUserAgent,
-                        )
+                    is LinkResolveResult.LoginRequired -> {
+                        loginPrompt = res.error
                     }
-                    val carousel = carouselAttempt.getOrNull()
-                    if (carousel != null) {
-                        pendingCarousel = carousel
-                        return@launch
+                    is LinkResolveResult.Error -> {
+                        fetchErrorText = res.message
                     }
-                    throw IllegalStateException(
-                        threadsErr?.takeIf { it.isNotBlank() }
-                            ?: carouselAttempt.exceptionOrNull()?.message
-                            ?: "Media Threads tidak ditemukan atau akses ditolak.",
-                    )
-                }
-
-                if (parsed.platform == Platform.X) {
-                    val xResult = runCatching {
-                        xExtractor.extractUnified(
-                            url = parsed.url,
-                            userAgent = platformUserAgent,
-                        )
-                    }.getOrNull()
-                    if (xResult != null && !xResult.fallbackToYtDlp) {
-                        xResult.metadata?.let { meta ->
-                            pendingMetadata = meta
-                            return@launch
-                        }
-                        xResult.carousel?.let { carousel ->
-                            pendingCarousel = carousel
-                            return@launch
-                        }
+                    LinkResolveResult.InvalidLink -> {
+                        fetchErrorText = context.getString(R.string.error_shared_link_invalid)
                     }
                 }
-
-                if (parsed.platform == Platform.INSTAGRAM) {
-                    val apiAttempt = runCatching {
-                        val json = if (InstagramApiClient.extractShortcode(parsed.url) != null) {
-                            InstagramApiClient.fetchMediaInfoJson(parsed.url, cookieHeader, platformUserAgent)
-                        } else {
-                            InstagramApiClient.fetchStoryOrHighlightJson(parsed.url, cookieHeader, platformUserAgent)
-                        }
-                        if (json == null) null
-                        else InstagramApiClient.parseVideoMetadataFromApiJson(parsed.url, json) to
-                            InstagramApiClient.parseCarouselFromApiJson(parsed.url, json)
-                    }
-                    val pair = apiAttempt.getOrNull()
-                    if (pair?.first != null) {
-                        val (directUrl, meta) = pair.first!!
-                        val headers = buildMap<String, String> {
-                            if (!platformUserAgent.isNullOrBlank()) put("User-Agent", platformUserAgent)
-                            put("Referer", "https://www.instagram.com/")
-                        }
-                        pendingSaveRequest = PendingSaveRequest.Stream(
-                            streamUrl = directUrl,
-                            headers = headers,
-                            isHls = directUrl.contains(".m3u8", ignoreCase = true),
-                            suggestedName = meta.title,
-                            platformLabel = "Instagram",
-                            thumbnailUrl = meta.thumbnailUrl,
-                        )
-                        return@launch
-                    }
-                    if (pair?.second != null) {
-                        pendingCarousel = pair.second
-                        return@launch
-                    }
-                }
-
-                if (parsed.platform == Platform.TIKTOK) {
-                    val fastMedia = runCatching {
-                        TikTokWebViewExtractor.fetchFastViaHttp(
-                            url = parsed.url,
-                            cookieHeader = cookieHeader,
-                            userAgent = platformUserAgent,
-                        )
-                    }.getOrNull()
-                    fastMedia?.toCarouselResult(parsed.url)?.let { carousel ->
-                        pendingCarousel = carousel
-                        return@launch
-                    }
-                    fastMedia?.toVideoPair(parsed.url)?.let { (directUrl, meta) ->
-                        val headers = buildMap<String, String> {
-                            putAll(fastMedia.headers)
-                            if (fastMedia.headers.keys.none { it.equals("cookie", ignoreCase = true) } && !cookieHeader.isNullOrBlank()) {
-                                put("Cookie", cookieHeader)
-                            }
-                            if (fastMedia.headers.keys.none { it.equals("user-agent", ignoreCase = true) } && !platformUserAgent.isNullOrBlank()) {
-                                put("User-Agent", platformUserAgent)
-                            }
-                            if (fastMedia.headers.keys.none { it.equals("referer", ignoreCase = true) }) {
-                                put("Referer", TikTokWebViewExtractor.REFERER)
-                            }
-                        }
-                        pendingSaveRequest = PendingSaveRequest.Stream(
-                            streamUrl = directUrl,
-                            headers = headers,
-                            isHls = directUrl.contains(".m3u8", ignoreCase = true),
-                            suggestedName = meta.title,
-                            platformLabel = "TikTok",
-                            thumbnailUrl = meta.thumbnailUrl,
-                        )
-                        return@launch
-                    }
-                    if (parsed.url.contains("/photo/", ignoreCase = true)) {
-                        val wvMedia = runCatching {
-                            TikTokWebViewExtractor.extract(context, parsed.url)
-                        }.getOrNull()
-                        wvMedia?.toCarouselResult(parsed.url)?.let { carousel ->
-                            pendingCarousel = carousel
-                            return@launch
-                        }
-                        fetchErrorText = "Foto slideshow TikTok belum bisa diambil. Coba buka lewat tab Browser."
-                        return@launch
-                    }
-                }
-
-                val meta = CookieExporter.withTempCookieFile(context, parsed.platform) { cookieFile ->
-                    app.ytDlpEngine.fetchMetadata(
-                        parsed = parsed,
-                        cookieFile = cookieFile,
-                        userAgent = platformUserAgent,
-                        cookieHeader = cookieHeader,
-                    )
-                }
-                pendingMetadata = meta
-            } catch (e: LoginRequiredException) {
-                val hasActiveSession = CookieExporter.hasSessionCookie(e.platform)
-                if (e.platform == Platform.TIKTOK) {
-                    val wvMedia = runCatching {
-                        TikTokWebViewExtractor.extract(context, parsed.url)
-                    }.getOrNull()
-                    wvMedia?.toCarouselResult(parsed.url)?.let { carousel ->
-                        pendingCarousel = carousel
-                        return@launch
-                    }
-                    wvMedia?.toVideoPair(parsed.url)?.let { (directUrl, meta) ->
-                        val headers = buildMap<String, String> {
-                            putAll(wvMedia.headers)
-                            if (wvMedia.headers.keys.none { it.equals("cookie", ignoreCase = true) } && !cookieHeader.isNullOrBlank()) {
-                                put("Cookie", cookieHeader)
-                            }
-                            if (wvMedia.headers.keys.none { it.equals("user-agent", ignoreCase = true) } && !platformUserAgent.isNullOrBlank()) {
-                                put("User-Agent", platformUserAgent)
-                            }
-                            if (wvMedia.headers.keys.none { it.equals("referer", ignoreCase = true) }) {
-                                put("Referer", TikTokWebViewExtractor.REFERER)
-                            }
-                        }
-                        pendingSaveRequest = PendingSaveRequest.Stream(
-                            streamUrl = directUrl,
-                            headers = headers,
-                            isHls = directUrl.contains(".m3u8", ignoreCase = true),
-                            suggestedName = meta.title,
-                            platformLabel = "TikTok",
-                            thumbnailUrl = meta.thumbnailUrl,
-                        )
-                        return@launch
-                    }
-                }
-                if (e.platform == Platform.INSTAGRAM) {
-                    val apiAttempt = runCatching {
-                        val json = if (InstagramApiClient.extractShortcode(parsed.url) != null) {
-                            InstagramApiClient.fetchMediaInfoJson(parsed.url, cookieHeader, platformUserAgent)
-                        } else {
-                            InstagramApiClient.fetchStoryOrHighlightJson(parsed.url, cookieHeader, platformUserAgent)
-                        }
-                        if (json == null) null
-                        else InstagramApiClient.parseVideoMetadataFromApiJson(parsed.url, json) to
-                            InstagramApiClient.parseCarouselFromApiJson(parsed.url, json)
-                    }
-                    val pair = apiAttempt.getOrNull()
-                    if (pair?.first != null) {
-                        val (directUrl, meta) = pair.first!!
-                        val headers = buildMap {
-                            if (!cookieHeader.isNullOrBlank()) put("Cookie", cookieHeader)
-                            if (!platformUserAgent.isNullOrBlank()) put("User-Agent", platformUserAgent)
-                            put("Referer", "https://www.instagram.com/")
-                        }
-                        pendingSaveRequest = PendingSaveRequest.Stream(
-                            streamUrl = directUrl,
-                            headers = headers,
-                            isHls = directUrl.contains(".m3u8", ignoreCase = true),
-                            suggestedName = meta.title,
-                            platformLabel = "Instagram",
-                            thumbnailUrl = meta.thumbnailUrl,
-                        )
-                        return@launch
-                    }
-                    if (pair?.second != null) {
-                        pendingCarousel = pair.second
-                        return@launch
-                    }
-
-                    // Fallback on-device WebView extractor (uses real Chrome TLS + CookieManager)
-                    val wvMedia = runCatching {
-                        InstagramWebViewExtractor.extract(context, parsed.url)
-                    }.getOrNull()
-                    wvMedia?.toVideoPair(parsed.url)?.let { (directUrl, meta) ->
-                        val headers = buildMap {
-                            if (!cookieHeader.isNullOrBlank()) put("Cookie", cookieHeader)
-                            if (!platformUserAgent.isNullOrBlank()) put("User-Agent", platformUserAgent)
-                            put("Referer", "https://www.instagram.com/")
-                        }
-                        pendingSaveRequest = PendingSaveRequest.Stream(
-                            streamUrl = directUrl,
-                            headers = headers,
-                            isHls = directUrl.contains(".m3u8", ignoreCase = true),
-                            suggestedName = meta.title,
-                            platformLabel = "Instagram",
-                            thumbnailUrl = meta.thumbnailUrl,
-                        )
-                        return@launch
-                    }
-                    wvMedia?.toCarouselResult(parsed.url)?.let { carousel ->
-                        pendingCarousel = carousel
-                        return@launch
-                    }
-
-                    if (e.usedCookies && hasActiveSession) {
-                        val apiErr = apiAttempt.exceptionOrNull()?.message.orEmpty()
-                        fetchErrorText = if (apiErr.isNotBlank()) {
-                            "Sesi login Instagram aktif, tapi media tetap ditolak ($apiErr). Coba buka lewat tab Browser."
-                        } else {
-                            "Sesi login Instagram aktif, tapi konten ini tetap dibatasi. Coba buka lewat tab Browser atau cek apakah akun sudah follow."
-                        }
-                        return@launch
-                    }
-                }
-                if (e.usedCookies && hasActiveSession) {
-                    fetchErrorText = "Sesi login ${e.platform.displayName} sudah aktif, tapi ${e.platform.displayName} tetap menolak akses ke konten ini. Coba buka lewat tab Browser."
-                } else {
-                    loginPrompt = e
-                }
-            } catch (t: Throwable) {
-                val rawMsg = t.message.orEmpty()
-                if (parsed.platform == Platform.TIKTOK) {
-                    val wvMedia = runCatching {
-                        TikTokWebViewExtractor.extract(context, parsed.url)
-                    }.getOrNull()
-                    wvMedia?.toCarouselResult(parsed.url)?.let { fallbackCarousel ->
-                        pendingCarousel = fallbackCarousel
-                        return@launch
-                    }
-                    wvMedia?.toVideoPair(parsed.url)?.let { (directUrl, meta) ->
-                        val headers = buildMap<String, String> {
-                            putAll(wvMedia.headers)
-                            if (wvMedia.headers.keys.none { it.equals("cookie", ignoreCase = true) } && !cookieHeader.isNullOrBlank()) {
-                                put("Cookie", cookieHeader)
-                            }
-                            if (wvMedia.headers.keys.none { it.equals("user-agent", ignoreCase = true) } && !platformUserAgent.isNullOrBlank()) {
-                                put("User-Agent", platformUserAgent)
-                            }
-                            if (wvMedia.headers.keys.none { it.equals("referer", ignoreCase = true) }) {
-                                put("Referer", TikTokWebViewExtractor.REFERER)
-                            }
-                        }
-                        pendingSaveRequest = PendingSaveRequest.Stream(
-                            streamUrl = directUrl,
-                            headers = headers,
-                            isHls = directUrl.contains(".m3u8", ignoreCase = true),
-                            suggestedName = meta.title,
-                            platformLabel = "TikTok",
-                            thumbnailUrl = meta.thumbnailUrl,
-                        )
-                        return@launch
-                    }
-                }
-                if (YtDlpEngine.isPhotoOnlyMessage(rawMsg) || parsed.platform in listOf(Platform.X, Platform.INSTAGRAM, Platform.PINTEREST)) {
-                    val carouselAttempt = runCatching {
-                        app.carouselExtractor.extractPhotos(
-                            url = parsed.url,
-                            platform = parsed.platform,
-                            cookieHeader = cookieHeader,
-                            userAgent = platformUserAgent,
-                        )
-                    }
-                    val carousel = carouselAttempt.getOrNull()
-                    if (carousel != null) {
-                        pendingCarousel = carousel
-                        return@launch
-                    }
-                    if (parsed.platform == Platform.INSTAGRAM) {
-                        val wvMedia = runCatching {
-                            InstagramWebViewExtractor.extract(context, parsed.url)
-                        }.getOrNull()
-                        wvMedia?.toCarouselResult(parsed.url)?.let { fallbackCarousel ->
-                            pendingCarousel = fallbackCarousel
-                            return@launch
-                        }
-                        wvMedia?.toVideoPair(parsed.url)?.let { (directUrl, meta) ->
-                            val headers = buildMap {
-                                if (!cookieHeader.isNullOrBlank()) put("Cookie", cookieHeader)
-                                if (!platformUserAgent.isNullOrBlank()) put("User-Agent", platformUserAgent)
-                                put("Referer", "https://www.instagram.com/")
-                            }
-                            pendingSaveRequest = PendingSaveRequest.Stream(
-                                streamUrl = directUrl,
-                                headers = headers,
-                                isHls = directUrl.contains(".m3u8", ignoreCase = true),
-                                suggestedName = meta.title,
-                                platformLabel = "Instagram",
-                                thumbnailUrl = meta.thumbnailUrl,
-                            )
-                            return@launch
-                        }
-                    }
-                    if (YtDlpEngine.isPhotoOnlyMessage(rawMsg)) {
-                        val fallbackErr = carouselAttempt.exceptionOrNull()?.message.orEmpty()
-                        fetchErrorText = if (fallbackErr.isNotBlank()) {
-                            fallbackErr
-                        } else {
-                            "Post ini berupa foto/carousel yang belum bisa diambil otomatis. Coba buka lewat tab Browser."
-                        }
-                        return@launch
-                    }
-                }
-                if (parsed.platform == Platform.INSTAGRAM &&
-                    !CookieExporter.hasSessionCookie(Platform.INSTAGRAM) &&
-                    (rawMsg.contains("private", ignoreCase = true) ||
-                        rawMsg.contains("login", ignoreCase = true) ||
-                        rawMsg.contains("empty media", ignoreCase = true) ||
-                        rawMsg.contains("not granting access", ignoreCase = true))
-                ) {
-                    loginPrompt = LoginRequiredException(
-                        sourceUrl = parsed.url,
-                        platform = Platform.INSTAGRAM,
-                        usedCookies = !cookieHeader.isNullOrBlank(),
-                        message = "Sesi login Instagram belum aktif. Login dulu di Setelan → Akun terhubung.",
-                    )
-                    return@launch
-                }
-                fetchErrorText = YtDlpEngine.extractReadableError(rawMsg)
             } finally {
                 fetchStatusText = null
             }
@@ -945,198 +640,100 @@ private fun DanywhereRoot(
         if (items.isEmpty()) return
         pendingCarousel = null
         scope.launch {
-            if (target.makeDefault) {
-                app.settingsRepository.setDownloadFolder(target.relativeSubfolder)
-                app.settingsRepository.setDownloadTreeUri(target.treeUri)
-            }
-            fetchStatusText = "Menyimpan ${items.size} foto..."
-            val cookieHeader = CookieExporter.exportCookieHeaderForPlatform(result.platform)
-            val ua = CookieExporter.defaultUserAgent(context)
-            var savedCount = 0
-            var firstSavedUri: Uri? = null
-            var firstSavedMime: String = "image/jpeg"
-            var firstPreviewBitmap: Bitmap? = null
-            val folderLabel = SaveDestination.folderDisplayLabel(target.relativeSubfolder, target.treeUri)
-            withContext(Dispatchers.IO) {
-                val dir = File(context.cacheDir, "carousel_tmp").apply { mkdirs() }
-                items.forEachIndexed { idx, item ->
-                    runCatching {
-                        val req = Request.Builder().url(item.downloadUrl)
-                            .header("User-Agent", ua)
-                            .apply {
-                                if (!cookieHeader.isNullOrBlank()) header("Cookie", cookieHeader)
-                            }
-                            .build()
-                        safeCarouselClient.newCall(req).execute().use { resp ->
-                            if (!resp.isSuccessful) error("HTTP ${resp.code}")
-                            val body = resp.body ?: error("Kosong")
-                            val temp = File(dir, "img_${UUID.randomUUID()}.${item.ext}")
-                            try {
-                                temp.outputStream().use { out -> body.byteStream().copyTo(out) }
-                                val name = SaveDestination.resolveCarouselFileName(
-                                    customPrefix = target.fileName,
-                                    fallbackTitle = result.title,
-                                    indexOneBased = idx + 1,
-                                    ext = item.ext,
-                                )
-                                val savedUri = MediaStoreSaver.saveToTarget(
-                                    context = context,
-                                    sourceFile = temp,
-                                    displayName = name,
-                                    mimeType = item.mimeType,
-                                    relativeSubfolder = target.relativeSubfolder,
-                                    treeUri = target.treeUri,
-                                )
-                                if (firstSavedUri == null) {
-                                    firstSavedUri = savedUri
-                                    firstSavedMime = item.mimeType
-                                    firstPreviewBitmap = NotificationThumbnailHelper.loadFromFile(temp, item.mimeType)
-                                }
-                                savedCount += 1
-                            } finally {
-                                temp.delete()
-                            }
-                        }
-                    }
-                }
-            }
+            fetchStatusText = context.getString(R.string.status_saving_photos_fmt, items.size)
+            val summary = MediaDownloadCoordinator.downloadCarouselItems(
+                context = context,
+                app = app,
+                result = result,
+                items = items,
+                target = target,
+            )
             fetchStatusText = null
-            if (savedCount > 0) {
-                val uriForNotif = firstSavedUri
-                if (uriForNotif != null && NotificationManagerCompat.from(context).areNotificationsEnabled()) {
-                    val notifId = (result.sourceUrl.hashCode() and 0x7fffffff) % 100_000 + 3000
-                    val openIntent = Intent(Intent.ACTION_VIEW).apply {
-                        setDataAndType(uriForNotif, firstSavedMime)
-                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    }
-                    val openPi = PendingIntent.getActivity(
-                        context,
-                        notifId,
-                        openIntent,
-                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-                    )
-                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                        type = firstSavedMime
-                        putExtra(Intent.EXTRA_STREAM, uriForNotif)
-                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    }
-                    val sharePi = PendingIntent.getActivity(
-                        context,
-                        notifId + 1,
-                        Intent.createChooser(shareIntent, context.getString(R.string.notif_share_chooser)),
-                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-                    )
-                    val builder = NotificationCompat.Builder(context, DownloadService.CHANNEL_ID)
-                        .setSmallIcon(android.R.drawable.stat_sys_download_done)
-                        .setContentTitle(context.getString(R.string.notif_carousel_done_title, savedCount))
-                        .setContentText(context.getString(R.string.notif_carousel_done_text, folderLabel))
-                        .setAutoCancel(true)
-                        .setContentIntent(openPi)
-                        .addAction(0, context.getString(R.string.notif_action_open), openPi)
-                        .addAction(0, context.getString(R.string.notif_action_share), sharePi)
-                    firstPreviewBitmap?.let { bmp ->
-                        builder.setLargeIcon(bmp)
-                        builder.setStyle(
-                            NotificationCompat.BigPictureStyle()
-                                .bigPicture(bmp)
-                                .bigLargeIcon(null as Bitmap?),
-                        )
-                    }
-                    runCatching {
-                        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
-                        nm.createNotificationChannel(
-                            android.app.NotificationChannel(
-                                DownloadService.CHANNEL_ID,
-                                "Downloads",
-                                android.app.NotificationManager.IMPORTANCE_LOW,
-                            ),
-                        )
-                        NotificationManagerCompat.from(context).notify(notifId, builder.build())
-                    }
-                }
-                snackbarHostState.showSnackbar("$savedCount foto tersimpan di $folderLabel")
+            if (summary.savedCount > 0) {
+                snackbarHostState.showSnackbar(
+                    context.getString(R.string.status_photos_saved_fmt, summary.savedCount, summary.folderLabel),
+                )
             } else {
-                fetchErrorText = "Gagal download foto. Coba login ulang atau buka lewat tab Browser."
+                fetchErrorText = context.getString(R.string.error_carousel_download_failed)
             }
         }
     }
 
-    LaunchedEffect(sharedText) {
-        if (!sharedText.isNullOrBlank()) {
-            val parsed = LinkParser.parse(sharedText)
-            if (parsed != null) {
-                if (LinkParser.shouldOpenInBrowser(parsed.platform)) {
-                    openUrlInBrowser(parsed.url)
-                    snackbarHostState.showSnackbar("Membuka link di Browser...")
-                } else {
-                    pendingShareLink = null
-                    selectedRoute = "home"
-                    homeLinkText = parsed.url
-                    fetchErrorText = null
-                    snackbarHostState.showSnackbar("Link ${parsed.platform.displayName} siap — ketuk Download atau Transkrip.")
-                }
-            } else {
-                snackbarHostState.showSnackbar("Link yang dibagikan tidak valid.")
+    LaunchedEffect(incomingBrowserUrl) {
+        val url = incomingBrowserUrl ?: return@LaunchedEffect
+        openUrlInBrowser(url)
+        snackbarHostState.showSnackbar(context.getString(R.string.status_opening_browser))
+        onConsumeBrowserUrl()
+    }
+
+    LaunchedEffect(incomingAutoFetchUrl) {
+        val url = incomingAutoFetchUrl ?: return@LaunchedEffect
+        pendingShareLink = null
+        selectedRoute = "home"
+        homeLinkText = url
+        fetchErrorText = null
+        fetchLinkMetadata(url)
+        onConsumeAutoFetchUrl()
+    }
+
+    LaunchedEffect(incomingAutoDownloadUrl) {
+        val url = incomingAutoDownloadUrl ?: return@LaunchedEffect
+        pendingShareLink = null
+        autoDownloadFromShare(url)
+        onConsumeAutoDownloadUrl()
+    }
+
+    LaunchedEffect(incomingOpenUpdateCheck) {
+        if (!incomingOpenUpdateCheck) return@LaunchedEffect
+        onConsumeOpenUpdateCheck()
+        isCheckingAppUpdate = true
+        appUpdateMessage = null
+        appUpdateProgressPercent = null
+        when (val res = AppUpdater.checkForUpdate(BuildConfig.VERSION_NAME)) {
+            is UpdateCheckResult.UpdateAvailable -> {
+                availableRelease = res.release
+                appUpdateMessage = context.getString(R.string.update_status_available_fmt, res.release.tagName)
             }
-            onConsumeSharedText()
+            is UpdateCheckResult.UpToDate -> {
+                appUpdateMessage = context.getString(R.string.update_status_uptodate_fmt, res.currentVersion)
+            }
+            is UpdateCheckResult.NoReleaseYet -> {
+                appUpdateMessage = res.message
+            }
+            is UpdateCheckResult.Error -> {
+                appUpdateMessage = res.message
+            }
         }
+        isCheckingAppUpdate = false
     }
 
     LaunchedEffect(selectedRoute) {
-        if (selectedRoute == "setelan" && ytDlpVersion == "Belum dicek") {
+        if (selectedRoute == "setelan" && ytDlpVersion == null && !ytDlpChecking) {
+            ytDlpChecking = true
             ytDlpVersion = runCatching { app.ytDlpEngine.currentVersion() }
-                .getOrElse { "Gagal init: ${(it.message ?: "error").take(60)}" }
+                .getOrElse {
+                    context.getString(
+                        R.string.status_init_failed_fmt,
+                        (it.message ?: "error").take(60),
+                    )
+                }
+            ytDlpChecking = false
         }
     }
 
     fun startDownload(metadata: MediaMetadata, option: DownloadFormatOption, target: SaveTarget) {
         if (!notificationGranted) requestNotificationPermission()
         scope.launch {
-            if (target.makeDefault) {
-                app.settingsRepository.setDownloadFolder(target.relativeSubfolder)
-                app.settingsRepository.setDownloadTreeUri(target.treeUri)
-            }
-            val displayName = SaveDestination.resolveDisplayName(target.fileName, metadata.title, option.outputExt)
-            val job = DownloadJobEntity(
-                id = UUID.randomUUID().toString(),
-                sourceUrl = metadata.sourceUrl,
-                title = displayName,
-                platform = metadata.platform.displayName,
-                qualityLabel = option.label,
-                mimeType = option.mimeType,
-                thumbnailUrl = metadata.thumbnailUrl,
-                totalBytes = option.estimatedBytes,
-                status = JobStatus.QUEUED,
+            val displayName = MediaDownloadCoordinator.enqueueMetadataDownload(
+                context = context,
+                app = app,
+                metadata = metadata,
+                option = option,
+                target = target,
             )
-            app.repository.saveDownloadJob(job)
-            if (FormatSelector.shouldUseDirectStream(option)) {
-                val directUrl = option.directUrl!!
-                val headers = buildMap<String, String> {
-                    putAll(option.httpHeaders)
-                }
-                DownloadService.enqueueStream(
-                    context = context,
-                    job = job,
-                    streamUrl = directUrl,
-                    headers = headers,
-                    isHls = directUrl.contains(".m3u8", ignoreCase = true),
-                    fileName = displayName,
-                    targetFolder = target.relativeSubfolder,
-                    targetTreeUri = target.treeUri,
-                )
-            } else {
-                DownloadService.enqueue(
-                    context = context,
-                    job = job,
-                    option = option,
-                    customFileName = displayName,
-                    targetFolder = target.relativeSubfolder,
-                    targetTreeUri = target.treeUri,
-                )
-            }
             pendingMetadata = null
             fetchErrorText = null
-            snackbarHostState.showSnackbar("Download dimulai: $displayName")
+            snackbarHostState.showSnackbar(context.getString(R.string.status_download_started_fmt, displayName))
         }
     }
 
@@ -1147,6 +744,7 @@ private fun DanywhereRoot(
         platformLabel: String,
         thumbnailUrl: String?,
         target: SaveTarget,
+        sourceUrl: String = streamUrl,
     ) {
         if (!notificationGranted) requestNotificationPermission()
         scope.launch {
@@ -1157,7 +755,7 @@ private fun DanywhereRoot(
             val safeName = SaveDestination.resolveDisplayName(target.fileName, CurlParser.suggestName(streamUrl), "mp4")
             val job = DownloadJobEntity(
                 id = UUID.randomUUID().toString(),
-                sourceUrl = streamUrl,
+                sourceUrl = sourceUrl,
                 title = safeName,
                 platform = platformLabel,
                 qualityLabel = if (isHls) "M3U8" else "MP4",
@@ -1175,10 +773,11 @@ private fun DanywhereRoot(
                 fileName = safeName,
                 targetFolder = target.relativeSubfolder,
                 targetTreeUri = target.treeUri,
+                sourceUrl = sourceUrl,
             )
             showStreamsSheet = false
             showManualInputSheet = false
-            snackbarHostState.showSnackbar("Download dimulai: $safeName")
+            snackbarHostState.showSnackbar(context.getString(R.string.status_download_started_fmt, safeName))
         }
     }
 
@@ -1206,7 +805,7 @@ private fun DanywhereRoot(
                     estimatedBytes = reset.totalBytes,
                 ),
             )
-            snackbarHostState.showSnackbar("Mengulang download...")
+            snackbarHostState.showSnackbar(context.getString(R.string.status_retrying_download))
         }
     }
 
@@ -1232,9 +831,13 @@ private fun DanywhereRoot(
                 }
             }
             if (result.isSuccess) {
-                snackbarHostState.showSnackbar("Disimpan sebagai .$ext di ${settings.downloadFolder}")
+                snackbarHostState.showSnackbar(
+                    context.getString(R.string.status_exported_fmt, ext, settings.downloadFolder),
+                )
             } else {
-                snackbarHostState.showSnackbar("Gagal export: ${result.exceptionOrNull()?.message ?: "error"}")
+                snackbarHostState.showSnackbar(
+                    context.getString(R.string.error_export_failed_fmt, result.exceptionOrNull()?.message ?: "error"),
+                )
             }
         }
     }
@@ -1268,7 +871,9 @@ private fun DanywhereRoot(
                                 retryUrlAfterLogin = null
                                 accountsRefreshTick += 1
                                 scope.launch {
-                                    snackbarHostState.showSnackbar("Login ${platform.displayName} tersimpan.")
+                                    snackbarHostState.showSnackbar(
+                                        context.getString(R.string.status_login_saved_fmt, platform.displayName),
+                                    )
                                 }
                                 if (!retryUrl.isNullOrBlank()) {
                                     fetchLinkMetadata(retryUrl)
@@ -1464,7 +1069,10 @@ private fun DanywhereRoot(
                                     settings.downloadFolder,
                                     settings.downloadTreeUri.takeIf { it.isNotBlank() },
                                 ),
-                                ytDlpVersion = ytDlpVersion,
+                                ytDlpVersion = when {
+                                    ytDlpChecking -> stringResource(R.string.status_checking)
+                                    else -> ytDlpVersion ?: stringResource(R.string.status_not_checked)
+                                },
                                 ytDlpUpdateMessage = ytDlpUpdateMessage,
                                 isUpdatingYtDlp = isUpdatingYtDlp,
                                 serverUrl = settings.serverUrl,
@@ -1480,7 +1088,9 @@ private fun DanywhereRoot(
                                     scope.launch {
                                         app.settingsRepository.setBrowserIncognito(enabled)
                                         snackbarHostState.showSnackbar(
-                                            if (enabled) "Mode Incognito aktif (no cache)." else "Mode Incognito dimatikan.",
+                                            context.getString(
+                                                if (enabled) R.string.status_incognito_on else R.string.status_incognito_off,
+                                            ),
                                         )
                                     }
                                 },
@@ -1492,12 +1102,12 @@ private fun DanywhereRoot(
                                             val enc = runCatching { app.secureKeyStore.encrypt(newApiKey) }.getOrNull()
                                             if (enc != null) {
                                                 app.settingsRepository.setEncryptedApiKey(enc.ciphertextB64, enc.ivB64)
-                                                snackbarHostState.showSnackbar("Setelan server & API key tersimpan.")
+                                                snackbarHostState.showSnackbar(context.getString(R.string.status_server_config_saved))
                                             } else {
-                                                snackbarHostState.showSnackbar("Gagal enkripsi API key di Keystore.")
+                                                snackbarHostState.showSnackbar(context.getString(R.string.error_keystore_encrypt))
                                             }
                                         } else {
-                                            snackbarHostState.showSnackbar("URL server tersimpan.")
+                                            snackbarHostState.showSnackbar(context.getString(R.string.status_server_url_saved))
                                         }
                                     }
                                 },
@@ -1510,9 +1120,16 @@ private fun DanywhereRoot(
                                         isTestingServer = false
                                         serverTestOk = res.ok
                                         serverTestMessage = if (res.ok) {
-                                            "Terhubung (${res.latencyMs} ms)${res.model?.let { " • $it" } ?: ""}"
+                                            context.getString(
+                                                R.string.status_server_connected_fmt,
+                                                res.latencyMs,
+                                                res.model?.let { " • $it" }.orEmpty(),
+                                            )
                                         } else {
-                                            "Gagal: ${res.error ?: "tidak bisa dijangkau"}"
+                                            context.getString(
+                                                R.string.error_server_test_fmt,
+                                                res.error ?: context.getString(R.string.error_server_unreachable),
+                                            )
                                         }
                                     }
                                 },
@@ -1523,13 +1140,22 @@ private fun DanywhereRoot(
                                     CookieExporter.clearCookiesForPlatform(platform)
                                     accountsRefreshTick += 1
                                     scope.launch {
-                                        snackbarHostState.showSnackbar("Logout ${platform.displayName} selesai.")
+                                        snackbarHostState.showSnackbar(
+                                            context.getString(R.string.status_logout_done_fmt, platform.displayName),
+                                        )
                                     }
                                 },
                                 onCheckYtDlpVersion = {
                                     scope.launch {
-                                        ytDlpVersion = "Mengecek..."
-                                        ytDlpVersion = app.ytDlpEngine.currentVersion()
+                                        ytDlpChecking = true
+                                        ytDlpVersion = runCatching { app.ytDlpEngine.currentVersion() }
+                                            .getOrElse {
+                                                context.getString(
+                                                    R.string.status_init_failed_fmt,
+                                                    (it.message ?: "error").take(60),
+                                                )
+                                            }
+                                        ytDlpChecking = false
                                     }
                                 },
                                 onCheckYtDlpUpdate = {
@@ -1557,10 +1183,16 @@ private fun DanywhereRoot(
                                         when (val res = AppUpdater.checkForUpdate(BuildConfig.VERSION_NAME)) {
                                             is UpdateCheckResult.UpdateAvailable -> {
                                                 availableRelease = res.release
-                                                appUpdateMessage = "Tersedia versi ${res.release.tagName}"
+                                                appUpdateMessage = context.getString(
+                                                    R.string.update_status_available_fmt,
+                                                    res.release.tagName,
+                                                )
                                             }
                                             is UpdateCheckResult.UpToDate -> {
-                                                appUpdateMessage = "Sudah versi terbaru (v${res.currentVersion})."
+                                                appUpdateMessage = context.getString(
+                                                    R.string.update_status_uptodate_fmt,
+                                                    res.currentVersion,
+                                                )
                                             }
                                             is UpdateCheckResult.NoReleaseYet -> {
                                                 appUpdateMessage = res.message
@@ -1576,7 +1208,7 @@ private fun DanywhereRoot(
                                     folderPickCallback = { pickedUri ->
                                         scope.launch {
                                             app.settingsRepository.setDownloadTreeUri(pickedUri)
-                                            snackbarHostState.showSnackbar("Folder download default diperbarui.")
+                                            snackbarHostState.showSnackbar(context.getString(R.string.status_default_folder_updated))
                                         }
                                     }
                                     folderPickerLauncher.launch(null)
@@ -1588,6 +1220,21 @@ private fun DanywhereRoot(
                                         app.settingsRepository.setAppLanguage(tag)
                                         (context as? Activity)?.let { act ->
                                             AppLocaleApplier.apply(act, tag)
+                                        }
+                                    }
+                                },
+                                shareActionMode = settings.shareActionMode,
+                                onSelectShareActionMode = { mode ->
+                                    scope.launch { app.settingsRepository.setShareActionMode(mode) }
+                                },
+                                autoCheckUpdatesEnabled = settings.autoCheckUpdatesEnabled,
+                                onToggleAutoCheckUpdates = { enabled ->
+                                    scope.launch {
+                                        app.settingsRepository.setAutoCheckUpdatesEnabled(enabled)
+                                        if (enabled) {
+                                            UpdateCheckScheduler.schedule(context)
+                                        } else {
+                                            UpdateCheckScheduler.cancel(context)
                                         }
                                     }
                                 },
@@ -1864,7 +1511,7 @@ private fun DanywhereRoot(
                                 it.startsWith("https://", ignoreCase = true)
                         }
                         if (targetUrl.isNullOrBlank()) {
-                            scope.launch { snackbarHostState.showSnackbar("URL atau perintah cURL nggak valid.") }
+                            scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.error_invalid_url_curl)) }
                         } else {
                             val isHls = CurlParser.isHlsUrl(targetUrl)
                             showManualInputSheet = false
@@ -1919,7 +1566,7 @@ private fun DanywhereRoot(
                     is PendingSaveRequest.Carousel -> "${req.result.platform.displayName} • ${req.items.size} item"
                 }
                 SaveDestinationSheet(
-                    titleLabel = req.titleLabel,
+                    titleLabel = req.titleLabel(context),
                     initialBaseName = req.initialBaseName,
                     extensionBadge = req.extensionBadge,
                     isPrefixMode = req.isPrefixMode,
@@ -1947,6 +1594,7 @@ private fun DanywhereRoot(
                                 platformLabel = req.platformLabel,
                                 thumbnailUrl = req.thumbnailUrl,
                                 target = target,
+                                sourceUrl = req.sourceUrl,
                             )
                             is PendingSaveRequest.Carousel -> downloadCarouselItems(req.result, req.items, target)
                         }
@@ -1962,10 +1610,10 @@ private fun DanywhereRoot(
             val sizeLabel = FormatSelector.formatBytesHuman(rel.apkAsset.sizeBytes.takeIf { it > 0L }) ?: "-"
             AlertDialog(
                 onDismissRequest = { if (!isDownloadingAppUpdate) availableRelease = null },
-                title = { Text("Update ${rel.tagName} tersedia") },
+                title = { Text(stringResource(R.string.update_dialog_title_fmt, rel.tagName)) },
                 text = {
-                    val notes = rel.releaseNotes.take(360).ifBlank { "Rilis terbaru siap dipasang." }
-                    Text("Ukuran: $sizeLabel (download paralel 6 koneksi)\n\n$notes")
+                    val notes = rel.releaseNotes.take(360).ifBlank { stringResource(R.string.update_dialog_notes_fallback) }
+                    Text(stringResource(R.string.update_dialog_body_fmt, sizeLabel, notes))
                 },
                 confirmButton = {
                     TextButton(
@@ -1974,38 +1622,49 @@ private fun DanywhereRoot(
                             if (!AppUpdater.canRequestPackageInstalls(context)) {
                                 AppUpdater.openInstallPermissionSettings(context)
                                 scope.launch {
-                                    snackbarHostState.showSnackbar("Izinkan instal dari sumber tidak dikenal, lalu ketuk Download lagi.")
+                                    snackbarHostState.showSnackbar(context.getString(R.string.update_perm_install_hint))
                                 }
                                 return@TextButton
                             }
                             availableRelease = null
                             isDownloadingAppUpdate = true
                             appUpdateProgressPercent = 0
-                            appUpdateMessage = "Menyiapkan download paralel..."
+                            appUpdateMessage = context.getString(R.string.update_status_preparing)
                             scope.launch {
                                 val dl = runCatching {
                                     AppUpdater.downloadReleaseApk(context, rel) { prog ->
                                         appUpdateProgressPercent = prog.percent
                                         val spd = FormatSelector.formatBytesHuman(prog.speedBytesPerSec) ?: "0 KB"
-                                        appUpdateMessage = "${prog.percent}% • $spd/s (${prog.connections} koneksi)"
+                                        appUpdateMessage = context.getString(
+                                            R.string.update_status_progress_fmt,
+                                            prog.percent,
+                                            spd,
+                                            prog.connections,
+                                        )
                                     }
                                 }
                                 isDownloadingAppUpdate = false
                                 dl.onSuccess { apk ->
                                     appUpdateProgressPercent = 100
-                                    appUpdateMessage = "APK siap dipasang (${rel.tagName})."
+                                    appUpdateMessage = context.getString(R.string.update_status_ready_fmt, rel.tagName)
                                     runCatching { AppUpdater.launchApkInstaller(context, apk) }
                                         .onFailure { err ->
-                                            appUpdateMessage = "Gagal membuka installer: ${err.message}"
+                                            appUpdateMessage = context.getString(
+                                                R.string.update_error_installer_fmt,
+                                                err.message.orEmpty(),
+                                            )
                                         }
                                 }.onFailure { err ->
                                     appUpdateProgressPercent = null
-                                    appUpdateMessage = "Gagal unduh APK: ${err.message}"
+                                    appUpdateMessage = context.getString(
+                                        R.string.update_error_download_fmt,
+                                        err.message.orEmpty(),
+                                    )
                                 }
                             }
                         },
                     ) {
-                        Text("Download & install")
+                        Text(stringResource(R.string.update_dialog_confirm))
                     }
                 },
                 dismissButton = {
@@ -2013,7 +1672,7 @@ private fun DanywhereRoot(
                         enabled = !isDownloadingAppUpdate,
                         onClick = { availableRelease = null },
                     ) {
-                        Text("Nanti")
+                        Text(stringResource(R.string.update_dialog_later))
                     }
                 },
             )

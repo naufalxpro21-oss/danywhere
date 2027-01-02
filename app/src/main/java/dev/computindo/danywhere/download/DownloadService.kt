@@ -19,7 +19,9 @@ import dev.computindo.danywhere.R
 import dev.computindo.danywhere.data.cookies.CookieExporter
 import dev.computindo.danywhere.data.db.DownloadJobEntity
 import dev.computindo.danywhere.data.db.JobStatus
+import dev.computindo.danywhere.sniffer.PublicSuffixHelper
 import dev.computindo.danywhere.sniffer.StreamDownloader
+import java.net.URI
 import org.json.JSONObject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -90,9 +92,10 @@ class DownloadService : Service() {
                     ?: "stream_$jobId.mp4"
                 val targetFolder = intent.getStringExtra(EXTRA_TARGET_FOLDER)
                 val targetTreeUri = intent.getStringExtra(EXTRA_TARGET_TREE_URI)
+                val sourceUrl = intent.getStringExtra(EXTRA_SOURCE_URL)
 
                 startForegroundCompat(notifIdFor(jobId), buildProgressNotification(jobId, fileName, 0))
-                runStreamDownload(jobId, streamUrl, headersJson, isHls, fileName, targetFolder, targetTreeUri)
+                runStreamDownload(jobId, streamUrl, headersJson, isHls, fileName, targetFolder, targetTreeUri, sourceUrl)
             }
             ACTION_START -> {
                 val jobId = intent.getStringExtra(EXTRA_JOB_ID) ?: return START_NOT_STICKY
@@ -106,7 +109,7 @@ class DownloadService : Service() {
                 val targetFolder = intent.getStringExtra(EXTRA_TARGET_FOLDER)
                 val targetTreeUri = intent.getStringExtra(EXTRA_TARGET_TREE_URI)
 
-                startForegroundCompat(notifIdFor(jobId), buildProgressNotification(jobId, "Menyiapkan download...", 0))
+                startForegroundCompat(notifIdFor(jobId), buildProgressNotification(jobId, getString(R.string.notif_preparing_download), 0))
                 runDownload(
                     jobId = jobId,
                     option = DownloadFormatOption(
@@ -205,6 +208,7 @@ class DownloadService : Service() {
         fileName: String,
         targetFolder: String?,
         targetTreeUri: String?,
+        sourceUrl: String? = null,
     ) {
         val notifId = notifIdFor(jobId)
         val runner = serviceScope.launch(start = CoroutineStart.LAZY) {
@@ -223,13 +227,39 @@ class DownloadService : Service() {
                 if (isHls) {
                     app.ytDlpEngine.ensureInitialized()
                 }
-                val headers = buildMap<String, String> {
+                val rawHeaders = buildMap<String, String> {
                     val obj = runCatching { JSONObject(headersJson) }.getOrNull()
                     obj?.keys()?.forEach { k ->
                         val v = obj.optString(k)
                         if (v.isNotBlank()) put(k, v)
                     }
                 }
+                val resolvedSourceUrl = sourceUrl?.takeIf { it.isNotBlank() } ?: existing.sourceUrl
+                val platform = LinkParser.detectPlatform(resolvedSourceUrl)
+                val platformCookie = if (platform != Platform.WEB) {
+                    CookieExporter.exportCookieHeaderForPlatform(platform)
+                } else {
+                    null
+                }
+                val platformUa = if (platform == Platform.TIKTOK || platform == Platform.INSTAGRAM || platform == Platform.THREADS || platform == Platform.X) {
+                    CookieExporter.sanitizedUserAgent(this@DownloadService)
+                } else {
+                    null
+                }
+                val platformReferer = when (platform) {
+                    Platform.TIKTOK -> "https://www.tiktok.com/"
+                    Platform.INSTAGRAM -> "https://www.instagram.com/"
+                    Platform.THREADS -> "https://www.threads.com/"
+                    else -> null
+                }
+                val headers = resolveStreamHeaders(
+                    streamUrl = streamUrl,
+                    platform = platform,
+                    existingHeaders = rawHeaders,
+                    cookieHeader = platformCookie,
+                    userAgent = platformUa,
+                    referer = platformReferer,
+                )
                 val safeName = SaveDestination.resolveDisplayName(fileName, existing.title, "mp4")
                 val progressThumbnail = NotificationThumbnailHelper.loadFromUrl(existing.thumbnailUrl)
                 if (progressThumbnail != null) {
@@ -294,7 +324,7 @@ class DownloadService : Service() {
                 }
             } catch (t: Throwable) {
                 progressUpdater?.stop()
-                val msg = (t.message ?: "Gagal download stream").take(220)
+                val msg = (t.message ?: getString(R.string.notif_stream_failed)).take(220)
                 app.repository.updateDownloadProgress(
                     id = jobId,
                     status = JobStatus.FAILED,
@@ -480,7 +510,7 @@ class DownloadService : Service() {
         val mgr = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val channel = NotificationChannel(
             CHANNEL_ID,
-            "Download Danywhere",
+            getString(R.string.notif_channel_downloads),
             NotificationManager.IMPORTANCE_LOW,
         ).apply {
             description = "Progres dan hasil download video atau audio"
@@ -608,6 +638,39 @@ class DownloadService : Service() {
         const val EXTRA_CUSTOM_FILE_NAME = "custom_file_name"
         const val EXTRA_TARGET_FOLDER = "target_folder"
         const val EXTRA_TARGET_TREE_URI = "target_tree_uri"
+        const val EXTRA_SOURCE_URL = "source_url"
+
+        fun shouldAttachPlatformCookie(streamUrl: String, platform: Platform): Boolean {
+            if (platform == Platform.WEB) return false
+            val streamHost = runCatching { URI(streamUrl).host?.lowercase() }.getOrNull()
+                ?.takeIf { it.isNotBlank() } ?: return false
+            return CookieExporter.domainsForPlatform(platform).any { domain ->
+                PublicSuffixHelper.isSameSite(streamHost, domain)
+            }
+        }
+
+        fun resolveStreamHeaders(
+            streamUrl: String,
+            platform: Platform,
+            existingHeaders: Map<String, String>,
+            cookieHeader: String?,
+            userAgent: String? = null,
+            referer: String? = null,
+        ): Map<String, String> = buildMap {
+            putAll(existingHeaders)
+            val hasCookie = keys.any { it.equals("cookie", ignoreCase = true) }
+            if (!hasCookie && !cookieHeader.isNullOrBlank() && shouldAttachPlatformCookie(streamUrl, platform)) {
+                put("Cookie", cookieHeader)
+            }
+            val hasUa = keys.any { it.equals("user-agent", ignoreCase = true) }
+            if (!hasUa && !userAgent.isNullOrBlank()) {
+                put("User-Agent", userAgent)
+            }
+            val hasReferer = keys.any { it.equals("referer", ignoreCase = true) }
+            if (!hasReferer && !referer.isNullOrBlank()) {
+                put("Referer", referer)
+            }
+        }
 
         fun enqueue(
             context: Context,
@@ -641,6 +704,7 @@ class DownloadService : Service() {
             fileName: String,
             targetFolder: String? = null,
             targetTreeUri: String? = null,
+            sourceUrl: String? = null,
         ) {
             val json = JSONObject().apply {
                 headers.forEach { (k, v) -> put(k, v) }
@@ -655,6 +719,7 @@ class DownloadService : Service() {
                 putExtra(EXTRA_CUSTOM_FILE_NAME, fileName)
                 if (!targetFolder.isNullOrBlank()) putExtra(EXTRA_TARGET_FOLDER, targetFolder)
                 if (!targetTreeUri.isNullOrBlank()) putExtra(EXTRA_TARGET_TREE_URI, targetTreeUri)
+                if (!sourceUrl.isNullOrBlank()) putExtra(EXTRA_SOURCE_URL, sourceUrl)
             }
             context.startForegroundService(intent)
         }

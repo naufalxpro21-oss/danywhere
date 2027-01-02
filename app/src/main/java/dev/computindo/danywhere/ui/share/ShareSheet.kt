@@ -27,9 +27,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.chrisbanes.haze.HazeState
+import dev.computindo.danywhere.R
 import dev.computindo.danywhere.download.ParsedLink
 import dev.computindo.danywhere.ui.components.AuroraButton
 import dev.computindo.danywhere.ui.components.FlatPanel
@@ -69,7 +71,7 @@ fun ShareSheet(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
-                        contentDescription = "Tutup",
+                        contentDescription = stringResource(R.string.action_close),
                         tint = DanywhereColors.OnSurface,
                     )
                 }
@@ -102,7 +104,7 @@ fun ShareSheet(
                     }
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            text = "Link ${parsedLink.platform.displayName}",
+                            text = stringResource(R.string.share_link_label_fmt, parsedLink.platform.displayName),
                             style = MaterialTheme.typography.bodyMedium,
                             color = DanywhereColors.OnSurface,
                             maxLines = 1,
@@ -123,7 +125,7 @@ fun ShareSheet(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 AuroraButton(
-                    label = "Download",
+                    label = stringResource(R.string.share_action_download),
                     icon = Icons.Rounded.Download,
                     onClick = onDownload,
                     modifier = Modifier
@@ -150,7 +152,7 @@ fun ShareSheet(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "Transkrip",
+                        text = stringResource(R.string.share_action_transcribe),
                         style = MaterialTheme.typography.labelLarge,
                         color = DanywhereColors.OnSurface,
                         maxLines = 1,
