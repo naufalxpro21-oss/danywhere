@@ -202,8 +202,9 @@ object InstagramWebViewExtractor {
 
             delay(1800)
 
+            val activeWv = webView ?: return@withContext null
             val rawJson = suspendCancellableCoroutine<String?> { cont ->
-                webView.evaluateJavascript(EXTRACT_JS) { value ->
+                activeWv.evaluateJavascript(EXTRACT_JS) { value ->
                     if (cont.isActive) cont.resume(value)
                 }
             } ?: return@withContext null
