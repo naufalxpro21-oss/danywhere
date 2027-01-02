@@ -28,13 +28,27 @@ class DanywhereRepository(
         progressPercent: Int,
         downloadedBytes: Long,
         errorMessage: String? = null,
-    ) = downloadJobDao.updateProgress(
-        id = id,
-        status = status,
-        progress = progressPercent.coerceIn(0, 100),
-        downloadedBytes = downloadedBytes.coerceAtLeast(0L),
-        error = errorMessage,
-    )
+    ) {
+        val clampedProgress = progressPercent.coerceIn(0, 100)
+        val clampedBytes = downloadedBytes.coerceAtLeast(0L)
+        if (status == JobStatus.RUNNING) {
+            downloadJobDao.updateProgress(
+                id = id,
+                status = status,
+                progress = clampedProgress,
+                downloadedBytes = clampedBytes,
+                error = errorMessage,
+            )
+        } else {
+            downloadJobDao.updateStatusAndTime(
+                id = id,
+                status = status,
+                progress = clampedProgress,
+                downloadedBytes = clampedBytes,
+                error = errorMessage,
+            )
+        }
+    }
 
     suspend fun deleteDownloadJob(id: String) = downloadJobDao.deleteById(id)
 

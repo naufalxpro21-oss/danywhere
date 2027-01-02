@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
@@ -48,8 +49,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.computindo.danywhere.R
 import dev.computindo.danywhere.data.db.DownloadJobEntity
 import dev.computindo.danywhere.data.db.JobStatus
 import dev.computindo.danywhere.data.db.TranscriptEntity
@@ -111,9 +114,9 @@ fun HistoryScreen(
     if (showClearConfirm) {
         AlertDialog(
             onDismissRequest = { showClearConfirm = false },
-            title = { Text("Hapus semua riwayat?") },
+            title = { Text(stringResource(R.string.history_clear_all_title)) },
             text = {
-                Text("Hanya menghapus daftar riwayat di dalam aplikasi. File hasil download di HP tidak akan dihapus.")
+                Text(stringResource(R.string.history_clear_all_body))
             },
             confirmButton = {
                 TextButton(
@@ -123,12 +126,12 @@ fun HistoryScreen(
                         onClearHistory()
                     },
                 ) {
-                    Text("Hapus", color = DanywhereColors.AuroraCyan)
+                    Text(stringResource(R.string.action_delete), color = DanywhereColors.AuroraCyan)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showClearConfirm = false }) {
-                    Text("Batal")
+                    Text(stringResource(R.string.action_cancel))
                 }
             },
         )
@@ -138,9 +141,9 @@ fun HistoryScreen(
         val count = activeSelectedIds.size
         AlertDialog(
             onDismissRequest = { showDeleteSelectedConfirm = false },
-            title = { Text("Hapus $count item terpilih?") },
+            title = { Text(stringResource(R.string.history_delete_selected_title, count)) },
             text = {
-                Text("Hanya menghapus daftar riwayat di dalam aplikasi. File hasil download di HP tidak akan dihapus.")
+                Text(stringResource(R.string.history_delete_selected_body))
             },
             confirmButton = {
                 TextButton(
@@ -154,12 +157,12 @@ fun HistoryScreen(
                         exitSelectionMode()
                     },
                 ) {
-                    Text("Hapus", color = DanywhereColors.Error)
+                    Text(stringResource(R.string.action_delete), color = DanywhereColors.Error)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showDeleteSelectedConfirm = false }) {
-                    Text("Batal")
+                    Text(stringResource(R.string.action_cancel))
                 }
             },
         )
@@ -196,13 +199,13 @@ fun HistoryScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Close,
-                                contentDescription = "Batal pilih",
+                                contentDescription = stringResource(R.string.action_cancel),
                                 tint = DanywhereColors.OnSurface,
                                 modifier = Modifier.size(18.dp),
                             )
                         }
                         Text(
-                            text = "${activeSelectedIds.size} dipilih",
+                            text = stringResource(R.string.history_selected_count, activeSelectedIds.size),
                             style = MaterialTheme.typography.titleLarge,
                             color = DanywhereColors.OnBackground,
                         )
@@ -239,12 +242,12 @@ fun HistoryScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Delete,
-                                contentDescription = "Hapus terpilih",
+                                contentDescription = stringResource(R.string.history_delete_selected_desc),
                                 tint = DanywhereColors.Error,
                                 modifier = Modifier.size(16.dp),
                             )
                             Text(
-                                text = "Hapus",
+                                text = stringResource(R.string.action_delete),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = DanywhereColors.Error,
                             )
@@ -252,7 +255,7 @@ fun HistoryScreen(
                     }
                 } else {
                     Text(
-                        text = "Riwayat",
+                        text = stringResource(R.string.history_title),
                         style = MaterialTheme.typography.headlineLarge,
                         color = DanywhereColors.OnBackground,
                     )
@@ -272,7 +275,7 @@ fun HistoryScreen(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Checklist,
-                                        contentDescription = "Mode pilih",
+                                        contentDescription = stringResource(R.string.history_select_mode_desc),
                                         tint = DanywhereColors.AuroraCyan,
                                         modifier = Modifier.size(16.dp),
                                     )
@@ -296,12 +299,12 @@ fun HistoryScreen(
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.DeleteSweep,
-                                    contentDescription = "Hapus riwayat",
+                                    contentDescription = stringResource(R.string.history_clear_all_desc),
                                     tint = DanywhereColors.OnSurface,
                                     modifier = Modifier.size(16.dp),
                                 )
                                 Text(
-                                    text = "Bersihkan",
+                                    text = stringResource(R.string.action_clear),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = DanywhereColors.OnSurface,
                                 )
@@ -322,7 +325,7 @@ fun HistoryScreen(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 SegmentTab(
-                    label = "File (${uiState.items.size})",
+                    label = "${stringResource(R.string.history_tab_files)} (${uiState.items.size})",
                     selected = selectedTab == 0,
                     onClick = {
                         if (selectedTab != 0) exitSelectionMode()
@@ -331,7 +334,7 @@ fun HistoryScreen(
                     modifier = Modifier.weight(1f),
                 )
                 SegmentTab(
-                    label = "Transkrip (${filteredTranscripts.size})",
+                    label = "${stringResource(R.string.history_tab_transcripts)} (${filteredTranscripts.size})",
                     selected = selectedTab == 1,
                     onClick = {
                         if (selectedTab != 1) exitSelectionMode()
@@ -361,7 +364,7 @@ fun HistoryScreen(
                 Box(modifier = Modifier.weight(1f)) {
                     if (uiState.query.isEmpty()) {
                         Text(
-                            text = if (selectedTab == 0) "Cari file atau judul..." else "Cari transkrip...",
+                            text = stringResource(R.string.history_search_placeholder),
                             style = MaterialTheme.typography.bodyMedium,
                             color = DanywhereColors.OnSurfaceMuted,
                         )
@@ -380,7 +383,7 @@ fun HistoryScreen(
                 if (uiState.query.isNotEmpty()) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
-                        contentDescription = "Hapus pencarian",
+                        contentDescription = stringResource(R.string.history_clear_search_desc),
                         tint = DanywhereColors.OnSurfaceMuted,
                         modifier = Modifier
                             .size(18.dp)
@@ -390,7 +393,9 @@ fun HistoryScreen(
             }
         }
 
+        val listState = rememberLazyListState()
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f),
@@ -401,8 +406,8 @@ fun HistoryScreen(
                 if (uiState.items.isEmpty()) {
                     item {
                         EmptyHistoryCard(
-                            title = if (q.isEmpty()) "Belum ada riwayat download" else "Nggak ketemu",
-                            subtitle = if (q.isEmpty()) "Hasil download video atau audio bakal muncul di sini." else "Coba kata kunci lain.",
+                            title = stringResource(if (q.isEmpty()) R.string.history_empty_files_title else R.string.history_empty_search_title),
+                            subtitle = stringResource(if (q.isEmpty()) R.string.history_empty_files_subtitle else R.string.history_empty_search_subtitle),
                         )
                     }
                 } else {
@@ -424,8 +429,8 @@ fun HistoryScreen(
                 if (filteredTranscripts.isEmpty()) {
                     item {
                         EmptyHistoryCard(
-                            title = if (q.isEmpty()) "Belum ada transkrip" else "Nggak ketemu",
-                            subtitle = if (q.isEmpty()) "Transkrip dari link atau file audio lokal bakal muncul di sini." else "Coba kata kunci lain.",
+                            title = stringResource(if (q.isEmpty()) R.string.history_empty_transcripts_title else R.string.history_empty_search_title),
+                            subtitle = stringResource(if (q.isEmpty()) R.string.history_empty_transcripts_subtitle else R.string.history_empty_search_subtitle),
                         )
                     }
                 } else {
@@ -519,11 +524,11 @@ private fun TranscriptHistoryCard(
 ) {
     val (statusLabel, statusColor) = when (item.status) {
         JobStatus.QUEUED -> "Antre" to DanywhereColors.AuroraViolet
-        JobStatus.RUNNING -> "Memproses" to DanywhereColors.AuroraCyan
+        JobStatus.RUNNING -> stringResource(R.string.status_processing) to DanywhereColors.AuroraCyan
         JobStatus.PAUSED -> "Terjeda" to DanywhereColors.AuroraViolet
-        JobStatus.DONE -> "Selesai" to DanywhereColors.AuroraEmerald
+        JobStatus.DONE -> stringResource(R.string.action_done) to DanywhereColors.AuroraEmerald
         JobStatus.FAILED -> "Gagal" to DanywhereColors.Error
-        JobStatus.CANCELLED -> "Dibatalkan" to DanywhereColors.OnSurfaceMuted
+        JobStatus.CANCELLED -> stringResource(R.string.notif_cancelled) to DanywhereColors.OnSurfaceMuted
     }
     FlatPanel(
         modifier = Modifier
@@ -587,7 +592,7 @@ private fun TranscriptHistoryCard(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Close,
-                            contentDescription = "Batalkan",
+                            contentDescription = stringResource(R.string.action_cancel),
                             tint = DanywhereColors.OnSurfaceMuted,
                             modifier = Modifier.size(18.dp),
                         )
@@ -659,9 +664,9 @@ private fun HistoryJobCard(
         JobStatus.QUEUED -> "Antre" to DanywhereColors.AuroraViolet
         JobStatus.RUNNING -> "Mengunduh" to DanywhereColors.AuroraCyan
         JobStatus.PAUSED -> "Terjeda" to DanywhereColors.AuroraViolet
-        JobStatus.DONE -> "Selesai" to DanywhereColors.AuroraEmerald
+        JobStatus.DONE -> stringResource(R.string.action_done) to DanywhereColors.AuroraEmerald
         JobStatus.FAILED -> "Gagal" to DanywhereColors.Error
-        JobStatus.CANCELLED -> "Dibatalkan" to DanywhereColors.OnSurfaceMuted
+        JobStatus.CANCELLED -> stringResource(R.string.notif_cancelled) to DanywhereColors.OnSurfaceMuted
     }
 
     FlatPanel(
@@ -735,7 +740,7 @@ private fun HistoryJobCard(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Close,
-                            contentDescription = "Batalkan",
+                            contentDescription = stringResource(R.string.action_cancel),
                             tint = DanywhereColors.OnSurfaceMuted,
                             modifier = Modifier.size(18.dp),
                         )
@@ -814,7 +819,7 @@ private fun HistoryJobCard(
                             modifier = Modifier.size(16.dp),
                         )
                         Text(
-                            text = "Coba lagi",
+                            text = stringResource(R.string.action_retry),
                             style = MaterialTheme.typography.labelSmall,
                             color = DanywhereColors.OnSurface,
                         )

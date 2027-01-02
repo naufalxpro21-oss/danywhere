@@ -14,8 +14,8 @@ android {
         applicationId = "dev.computindo.danywhere"
         minSdk = 31
         targetSdk = 35
-        versionCode = 14
-        versionName = "0.1.13"
+        versionCode = 15
+        versionName = "0.1.14"
 
         ndk {
             abiFilters += listOf("arm64-v8a")

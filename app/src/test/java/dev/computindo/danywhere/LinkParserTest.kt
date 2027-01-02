@@ -33,9 +33,14 @@ class LinkParserTest {
         assertEquals(Platform.INSTAGRAM, LinkParser.detectPlatform("https://www.instagram.com/reel/xyz/"))
         assertEquals(Platform.X, LinkParser.detectPlatform("https://x.com/user/status/123"))
         assertEquals(Platform.X, LinkParser.detectPlatform("https://twitter.com/user/status/123"))
+        assertEquals(Platform.X, LinkParser.detectPlatform("https://fxtwitter.com/user/status/123"))
+        assertEquals(Platform.X, LinkParser.detectPlatform("https://fix.fxtwitter.com/user/status/123"))
+        assertEquals(Platform.X, LinkParser.detectPlatform("https://vxtwitter.com/user/status/123"))
+        assertEquals(Platform.X, LinkParser.detectPlatform("https://d.vxtwitter.com/user/status/123"))
         assertEquals(Platform.FACEBOOK, LinkParser.detectPlatform("https://fb.watch/abc123/"))
         assertEquals(Platform.PINTEREST, LinkParser.detectPlatform("https://pin.it/12345"))
         assertEquals(Platform.THREADS, LinkParser.detectPlatform("https://www.threads.net/@user/post/123"))
+        assertEquals(Platform.THREADS, LinkParser.detectPlatform("https://www.threads.com/@user/post/123"))
         assertEquals(Platform.WEB, LinkParser.detectPlatform("https://example.com/video.mp4"))
     }
 

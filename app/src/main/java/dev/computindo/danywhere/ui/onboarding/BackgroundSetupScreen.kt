@@ -43,8 +43,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import dev.computindo.danywhere.R
 import dev.computindo.danywhere.ui.components.AuroraButton
 import dev.computindo.danywhere.ui.components.FlatPanel
 import dev.computindo.danywhere.ui.theme.DanywhereColors
@@ -163,18 +165,18 @@ fun BackgroundSetupScreen(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.ArrowBack,
-                        contentDescription = "Kembali",
+                        contentDescription = stringResource(R.string.action_back),
                         tint = DanywhereColors.OnSurface,
                     )
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Biar tetap jalan di background",
+                        text = stringResource(R.string.bg_setup_title),
                         style = MaterialTheme.typography.titleLarge,
                         color = DanywhereColors.OnBackground,
                     )
                     Text(
-                        text = "Wajib di HP Xiaomi/POCO biar download nggak diputus saat layar mati.",
+                        text = stringResource(R.string.bg_setup_subtitle),
                         style = MaterialTheme.typography.bodySmall,
                         color = DanywhereColors.OnSurfaceMuted,
                     )
@@ -185,10 +187,10 @@ fun BackgroundSetupScreen(
         item {
             SetupStepCard(
                 icon = Icons.Rounded.NotificationsActive,
-                title = "Izin notifikasi",
-                subtitle = if (notificationGranted) "Sudah aktif — progres download akan muncul." else "Diperlukan buat menampilkan progres & tombol Batal.",
+                title = stringResource(R.string.bg_notif_title),
+                subtitle = if (notificationGranted) stringResource(R.string.bg_notif_granted) else stringResource(R.string.bg_notif_needed),
                 done = notificationGranted,
-                buttonLabel = if (notificationGranted) "Aktif" else "Aktifkan",
+                buttonLabel = if (notificationGranted) stringResource(R.string.bg_btn_active) else stringResource(R.string.bg_notif_btn_allow),
                 onAction = onRequestNotification,
             )
         }
@@ -196,10 +198,10 @@ fun BackgroundSetupScreen(
         item {
             SetupStepCard(
                 icon = Icons.Rounded.BatteryChargingFull,
-                title = "Matikan pembatasan baterai",
-                subtitle = if (batteryUnrestricted) "Sudah bebas (No restrictions)." else "Setel ke 'Tanpa batasan' agar download nggak mati di background.",
+                title = stringResource(R.string.bg_battery_title),
+                subtitle = if (batteryUnrestricted) stringResource(R.string.bg_battery_granted) else stringResource(R.string.bg_battery_needed),
                 done = batteryUnrestricted,
-                buttonLabel = if (batteryUnrestricted) "Berhasil" else "Buka",
+                buttonLabel = if (batteryUnrestricted) stringResource(R.string.bg_btn_done) else stringResource(R.string.action_open),
                 onAction = onOpenBatterySettings,
             )
         }
@@ -208,23 +210,23 @@ fun BackgroundSetupScreen(
             if (autostartDetected != null) {
                 SetupStepCard(
                     icon = Icons.Rounded.RocketLaunch,
-                    title = "Izinkan Autostart (HyperOS)",
+                    title = stringResource(R.string.bg_autostart_title),
                     subtitle = if (autostartDetected) {
-                        "Terdeteksi aktif otomatis oleh sistem."
+                        stringResource(R.string.bg_autostart_granted)
                     } else {
-                        "Terdeteksi belum aktif. Buka menu Autostart lalu nyalakan untuk Danywhere."
+                        stringResource(R.string.bg_autostart_needed)
                     },
                     done = autostartDetected,
-                    buttonLabel = if (autostartDetected) "Aktif" else "Buka",
+                    buttonLabel = if (autostartDetected) stringResource(R.string.bg_btn_active) else stringResource(R.string.action_open),
                     onAction = onOpenAutostart,
                 )
             } else {
                 SetupCheckboxCard(
                     icon = Icons.Rounded.RocketLaunch,
-                    title = "Izinkan Autostart (HyperOS)",
-                    subtitle = "Status tidak diekspos oleh OS — buka menu Autostart lalu konfirmasi manual di sini.",
+                    title = stringResource(R.string.bg_autostart_title),
+                    subtitle = stringResource(R.string.bg_autostart_manual),
                     checked = autostartConfirmed,
-                    actionLabel = "Buka",
+                    actionLabel = stringResource(R.string.action_open),
                     onAction = onOpenAutostart,
                     onToggleCheck = onToggleAutostartConfirmed,
                 )
@@ -234,8 +236,8 @@ fun BackgroundSetupScreen(
         item {
             SetupCheckboxCard(
                 icon = Icons.Rounded.Lock,
-                title = "Kunci app di Recents",
-                subtitle = "Tahan Danywhere di tampilan aplikasi terbaru lalu tekan ikon gembok.",
+                title = stringResource(R.string.bg_recents_title),
+                subtitle = stringResource(R.string.bg_recents_subtitle),
                 checked = recentsLockedConfirmed,
                 actionLabel = null,
                 onAction = {},
@@ -245,7 +247,7 @@ fun BackgroundSetupScreen(
 
         item {
             AuroraButton(
-                label = "Selesai & lanjut",
+                label = stringResource(R.string.bg_done_btn),
                 icon = Icons.Rounded.CheckCircle,
                 onClick = onDone,
                 modifier = Modifier

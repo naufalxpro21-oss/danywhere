@@ -1,0 +1,227 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Danywhere</string>
+
+    <!-- Navigation -->
+    <string name="nav_home">Home</string>
+    <string name="nav_browser">Browser</string>
+    <string name="nav_history">Riwayat</string>
+    <string name="nav_settings">Setelan</string>
+
+    <!-- Common -->
+    <string name="action_back">Kembali</string>
+    <string name="action_close">Tutup</string>
+    <string name="action_save">Simpan</string>
+    <string name="action_cancel">Batal</string>
+    <string name="action_open">Buka</string>
+    <string name="action_done">Selesai</string>
+    <string name="action_clear">Bersihkan</string>
+    <string name="action_delete">Hapus</string>
+    <string name="action_retry">Coba lagi</string>
+    <string name="action_login">Login</string>
+    <string name="action_logout">Logout</string>
+    <string name="action_check">Cek</string>
+    <string name="action_update">Update</string>
+    <string name="action_apply">Terapkan</string>
+    <string name="action_reset">Reset</string>
+    <string name="status_on">Aktif</string>
+    <string name="status_off">Nonaktif</string>
+    <string name="status_active">Aktif</string>
+    <string name="status_connected">Terhubung</string>
+    <string name="status_not_connected">Belum terhubung</string>
+    <string name="status_configured">Terkonfigurasi</string>
+    <string name="status_not_configured">Belum diatur</string>
+    <string name="status_processing">Memproses…</string>
+
+    <!-- Notifications -->
+    <string name="notif_downloading_progress">Mengunduh • %1$d%%</string>
+    <string name="notif_action_cancel">Batal</string>
+    <string name="notif_action_open">Buka</string>
+    <string name="notif_action_share">Bagikan</string>
+    <string name="notif_share_chooser">Bagikan file</string>
+    <string name="notif_done_title">Selesai diunduh</string>
+    <string name="notif_failed_title">Download gagal</string>
+    <string name="notif_cancelled">Dibatalkan</string>
+    <string name="notif_carousel_done_title">%1$d foto tersimpan</string>
+    <string name="notif_carousel_done_text">Tersimpan di %1$s</string>
+
+    <!-- Settings Hub -->
+    <string name="settings_title">Setelan</string>
+    <string name="settings_group_general">Umum</string>
+    <string name="settings_group_downloads">Download &amp; Akun</string>
+    <string name="settings_group_privacy">Browser &amp; Privasi</string>
+    <string name="settings_group_transcription">Transkrip &amp; Lanjutan</string>
+    <string name="settings_group_system">Sistem &amp; Tentang</string>
+
+    <string name="settings_language_title">Bahasa</string>
+    <string name="settings_language_dialog_title">Bahasa aplikasi</string>
+    <string name="settings_language_system">Ikuti sistem</string>
+    <string name="settings_language_id">Bahasa Indonesia</string>
+    <string name="settings_language_en">English</string>
+
+    <string name="settings_folder_title">Folder download default</string>
+    <string name="settings_folder_subtitle_hint">Ketuk untuk ganti tujuan</string>
+
+    <string name="settings_accounts_title">Akun terhubung</string>
+    <string name="settings_accounts_subtitle_none">Belum ada akun</string>
+    <string name="settings_accounts_subtitle_count">%1$d terhubung</string>
+    <string name="settings_accounts_desc">Login untuk mengakses post privat, story, atau konten terbatas. Cookie hanya disimpan di perangkat ini.</string>
+
+    <string name="settings_engine_title">Mesin download (yt-dlp)</string>
+    <string name="settings_engine_version_label">Versi terpasang</string>
+    <string name="settings_engine_check_btn">Cek versi</string>
+    <string name="settings_engine_update_btn">Update yt-dlp</string>
+    <string name="settings_engine_updating">Memperbarui…</string>
+    <string name="settings_engine_desc">Extractor cadangan untuk situs tanpa jalur cepat langsung. Update kalau download mulai gagal di platform tertentu.</string>
+
+    <string name="settings_browser_cache_title">Browser &amp; cache</string>
+    <string name="settings_browser_cache_subtitle_fmt">Cache: %1$s</string>
+    <string name="settings_browser_cache_subtitle_incognito">Incognito • Cache: %1$s</string>
+    <string name="settings_incognito_title">Mode Incognito</string>
+    <string name="settings_incognito_subtitle">Lewati cache dan hapus riwayat/storage saat Browser ditutup. Catatan: Android WebView tetap berbagi cookie global.</string>
+    <string name="settings_cache_clear_title">Bersihkan cache browser</string>
+    <string name="settings_cache_clear_btn">Bersihkan cache</string>
+    <string name="settings_cache_clearing">Membersihkan…</string>
+    <string name="settings_cache_keeps_logins">Menghapus cache halaman &amp; file sementara tanpa logout dari akun yang terhubung.</string>
+
+    <string name="settings_adblock_title">Blokir Iklan (AdBlock)</string>
+    <string name="settings_adblock_status_fmt">%1$s • %2$d daftar filter</string>
+
+    <string name="settings_server_title">Server transkrip</string>
+    <string name="settings_server_url_label">URL server (HTTPS)</string>
+    <string name="settings_server_url_placeholder">https://transcribe.example.com</string>
+    <string name="settings_server_apikey_label">API key</string>
+    <string name="settings_server_apikey_saved_label">API key (tersimpan terenkripsi)</string>
+    <string name="settings_server_apikey_placeholder">Tempel API key server</string>
+    <string name="settings_server_apikey_saved_placeholder">•••••••••••• (biarkan kosong jika tetap)</string>
+    <string name="settings_server_show_key">Tampilkan API key</string>
+    <string name="settings_server_hide_key">Sembunyikan API key</string>
+    <string name="settings_server_save_btn">Simpan konfigurasi</string>
+    <string name="settings_server_test_btn">Tes koneksi</string>
+    <string name="settings_server_testing">Menguji…</string>
+
+    <string name="settings_background_title">Izin latar belakang &amp; baterai</string>
+    <string name="settings_background_all_granted">Semua aktif</string>
+    <string name="settings_background_needs_setup">Perlu diatur</string>
+
+    <string name="settings_update_title">Update aplikasi</string>
+    <string name="settings_update_available">Update tersedia</string>
+    <string name="settings_update_current_fmt">Saat ini: %1$s</string>
+    <string name="settings_update_check_btn">Cek update aplikasi</string>
+    <string name="settings_update_checking">Mengecek…</string>
+    <string name="settings_update_downloading_fmt">Mengunduh update… %1$d%%</string>
+    <string name="settings_update_desc">Mengunduh APK rilis bertanda tangan langsung dari GitHub dengan koneksi paralel.</string>
+
+    <string name="settings_about_title">Tentang Danywhere</string>
+    <string name="settings_about_tagline">Pengunduh media lokal &amp; pendamping transkrip audio di perangkat.</string>
+    <string name="settings_about_repo_title">Kode sumber (GitHub)</string>
+    <string name="settings_about_repo_url">https://github.com/naufalxpro21-oss/danywhere</string>
+    <string name="settings_about_license_title">Lisensi</string>
+    <string name="settings_about_license_value">GNU General Public License v3.0 (GPLv3)</string>
+
+    <!-- Home -->
+    <string name="home_subtitle">Unduh media atau transkrip audio langsung di perangkat.</string>
+    <string name="home_link_placeholder">Tempel link video, foto, atau audio…</string>
+    <string name="home_paste">Tempel</string>
+    <string name="home_paste_desc">Tempel link dari clipboard</string>
+    <string name="home_download">Download</string>
+    <string name="home_transcribe">Transkrip</string>
+    <string name="home_transcribe_file">Transkrip file audio lokal</string>
+    <string name="home_active_downloads">Download aktif</string>
+    <string name="home_setup_banner_title">Lengkapi izin latar belakang</string>
+    <string name="home_setup_banner_subtitle">Izinkan notifikasi &amp; matikan batas baterai agar download tidak berhenti.</string>
+    <string name="home_setup_banner_action">Atur</string>
+    <string name="home_supported_platforms">Platform didukung</string>
+    <string name="home_error_update_ytdlp">Update yt-dlp</string>
+    <string name="home_clear_link_desc">Hapus link</string>
+    <string name="home_dismiss_error_desc">Tutup error</string>
+
+    <!-- History -->
+    <string name="history_title">Riwayat</string>
+    <string name="history_tab_files">File</string>
+    <string name="history_tab_transcripts">Transkrip</string>
+    <string name="history_search_placeholder">Cari riwayat…</string>
+    <string name="history_clear_search_desc">Hapus pencarian</string>
+    <string name="history_empty_files_title">Belum ada riwayat download</string>
+    <string name="history_empty_files_subtitle">Hasil download video, audio, atau foto bakal muncul di sini.</string>
+    <string name="history_empty_transcripts_title">Belum ada transkrip</string>
+    <string name="history_empty_transcripts_subtitle">Transkrip dari link atau file audio lokal bakal muncul di sini.</string>
+    <string name="history_empty_search_title">Nggak ketemu</string>
+    <string name="history_empty_search_subtitle">Coba kata kunci lain.</string>
+    <string name="history_clear_all_title">Bersihkan riwayat dalam app?</string>
+    <string name="history_clear_all_body">Menghapus daftar di dalam aplikasi saja. File yang sudah tersimpan di Downloads tetap aman.</string>
+    <string name="history_delete_selected_title">Hapus %1$d item terpilih?</string>
+    <string name="history_delete_selected_body">File yang sudah tersimpan di Downloads tidak dihapus.</string>
+    <string name="history_selected_count">%1$d dipilih</string>
+    <string name="history_select_mode_desc">Pilih item</string>
+    <string name="history_clear_all_desc">Bersihkan riwayat</string>
+    <string name="history_delete_selected_desc">Hapus pilihan</string>
+
+    <!-- Browser -->
+    <string name="browser_url_placeholder">Cari atau masukkan alamat web…</string>
+    <string name="browser_download_page">Download halaman ini</string>
+    <string name="browser_burn_desc">Bakar tab &amp; cache</string>
+    <string name="browser_adblock_desc">Setelan blokir iklan</string>
+    <string name="browser_manual_input_desc">Input curl / link manual</string>
+    <string name="browser_back_desc">Kembali</string>
+    <string name="browser_forward_desc">Maju</string>
+    <string name="browser_refresh_desc">Muat ulang</string>
+    <string name="browser_streams_detected_fmt">%1$d stream</string>
+    <string name="browser_incognito_badge">Incognito</string>
+
+    <!-- AdBlocker Settings -->
+    <string name="adblock_title">Blokir Iklan (AdBlock)</string>
+    <string name="adblock_subtitle">Engine native Browser (format aturan kompatibel uBOL).</string>
+    <string name="adblock_enable_title">Aktifkan AdBlock di Browser</string>
+    <string name="adblock_blocked_session_fmt">%1$d iklan / tracker diblokir sesi ini</string>
+    <string name="adblock_reset_counter">Reset counter</string>
+    <string name="adblock_reset_defaults">Reset default uBOL</string>
+    <string name="adblock_mode_section">Mode penyaringan default</string>
+    <string name="adblock_advanced_section">Proteksi lanjutan</string>
+    <string name="adblock_cosmetic_title">Filter kosmetik (sembunyikan elemen)</string>
+    <string name="adblock_cosmetic_subtitle">Injeksi CSS ringan untuk menyembunyikan banner/overlay kosong.</string>
+    <string name="adblock_popups_title">Blokir redirect popup iklan</string>
+    <string name="adblock_popups_subtitle">Cegah navigasi otomatis ke domain popup/ad-redirect.</string>
+    <string name="adblock_strict_redirect_title">Strict Anti-Redirect Guard</string>
+    <string name="adblock_strict_redirect_subtitle">Tahan redirect lintas domain tanpa klik link asli.</string>
+    <string name="adblock_3p_cookies_title">Blokir cookie pihak ketiga</string>
+    <string name="adblock_3p_cookies_subtitle">Otomatis nonaktif di mode Optimal &amp; Ketat.</string>
+    <string name="adblock_lists_section">Filter list resmi (Dasar, Optimal &amp; Ketat)</string>
+    <string name="adblock_rules_stats_fmt">Aturan aktif: %1$d network • %2$d popup • %3$d kosmetik</string>
+    <string name="adblock_lists_loaded_fmt">List termuat: %1$d • Update terakhir: %2$s</string>
+    <string name="adblock_refresh_lists">Segarkan list</string>
+    <string name="adblock_site_rules_section">Aturan situs (Popup &amp; Redirect)</string>
+    <string name="adblock_site_rules_empty">Belum ada situs yang disimpan dari dialog popup/redirect.</string>
+    <string name="adblock_allowed">Diizinkan</string>
+    <string name="adblock_blocked">Ditolak</string>
+    <string name="adblock_custom_lists_title">URL Filter List tambahan (satu per baris)</string>
+    <string name="adblock_custom_lists_subtitle">Format EasyList/AdGuard/uBlock (.txt) dari sumber HTTPS.</string>
+    <string name="adblock_whitelist_title">Whitelist domain (satu per baris)</string>
+    <string name="adblock_whitelist_subtitle">Situs ini selalu bebas dari blokir iklan.</string>
+    <string name="adblock_blocklist_title">Blocklist domain tambahan (satu per baris)</string>
+    <string name="adblock_blocklist_subtitle">Paksa blokir semua request dari domain ini.</string>
+    <string name="adblock_json_section">Konfigurasi JSON (my-ubol-settings.json)</string>
+    <string name="adblock_json_hint">Tempel isi my-ubol-settings.json untuk menerapkan filteringModes.</string>
+    <string name="adblock_json_apply">Terapkan JSON</string>
+    <string name="adblock_note">Catatan: Android WebView tidak mendukung ekstensi Chromium/Firefox asli. Halaman ini menjalankan engine bawaan Danywhere dengan format aturan kompatibel.</string>
+
+    <!-- Background Setup -->
+    <string name="bg_setup_title">Izin Latar Belakang</string>
+    <string name="bg_setup_subtitle">Aktifkan izin ini supaya download tetap berjalan meski layar mati.</string>
+    <string name="bg_notif_title">Izinkan notifikasi</string>
+    <string name="bg_notif_granted">Sudah diizinkan.</string>
+    <string name="bg_notif_needed">Diperlukan untuk menampilkan progres &amp; thumbnail download.</string>
+    <string name="bg_notif_btn_allow">Izinkan</string>
+    <string name="bg_battery_title">Matikan pembatasan baterai</string>
+    <string name="bg_battery_granted">Sudah bebas (No restrictions).</string>
+    <string name="bg_battery_needed">Setel ke Tanpa batasan agar download tidak mati di background.</string>
+    <string name="bg_autostart_title">Izinkan Autostart (HyperOS)</string>
+    <string name="bg_autostart_granted">Terdeteksi aktif otomatis oleh sistem.</string>
+    <string name="bg_autostart_needed">Belum aktif. Buka menu Autostart lalu nyalakan untuk Danywhere.</string>
+    <string name="bg_autostart_manual">Status tidak diekspos OS — buka menu Autostart lalu konfirmasi manual di sini.</string>
+    <string name="bg_recents_title">Kunci app di Recents</string>
+    <string name="bg_recents_subtitle">Tahan Danywhere di tampilan aplikasi terbaru lalu tekan ikon gembok.</string>
+    <string name="bg_done_btn">Selesai &amp; lanjut</string>
+    <string name="bg_btn_done">Berhasil</string>
+    <string name="bg_btn_active">Aktif</string>
+</resources>

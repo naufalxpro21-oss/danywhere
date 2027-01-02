@@ -14,8 +14,14 @@ import dev.computindo.danywhere.sniffer.StreamDetector
 import dev.computindo.danywhere.transcribe.AndroidKeystoreCodec
 import dev.computindo.danywhere.transcribe.CipherCodec
 import dev.computindo.danywhere.transcribe.TranscriptionClient
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 class DanywhereApp : Application() {
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     lateinit var database: DanywhereDatabase
         private set
     lateinit var repository: DanywhereRepository
@@ -56,5 +62,8 @@ class DanywhereApp : Application() {
         filterListRepository = FilterListRepository(this)
         secureKeyStore = AndroidKeystoreCodec()
         transcriptionClient = TranscriptionClient()
+        appScope.launch {
+            runCatching { ytDlpEngine.ensureInitialized() }
+        }
     }
 }

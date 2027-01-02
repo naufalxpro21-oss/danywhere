@@ -39,7 +39,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import dev.computindo.danywhere.R
 import dev.computindo.danywhere.sniffer.AdBlockConfig
 import dev.computindo.danywhere.sniffer.AdBlockMode
 import dev.computindo.danywhere.sniffer.FilterListRepository
@@ -117,18 +119,18 @@ fun AdBlockerSettingsScreen(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.ArrowBack,
-                        contentDescription = "Kembali",
+                        contentDescription = stringResource(R.string.action_back),
                         tint = DanywhereColors.OnSurface,
                     )
                 }
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        text = "Blokir Iklan (AdBlock)",
+                        text = stringResource(R.string.adblock_title),
                         style = MaterialTheme.typography.titleLarge,
                         color = DanywhereColors.OnBackground,
                     )
                     Text(
-                        text = "Engine native Browser (format aturan kompatibel uBOL).",
+                        text = stringResource(R.string.adblock_subtitle),
                         style = MaterialTheme.typography.bodySmall,
                         color = DanywhereColors.OnSurfaceMuted,
                     )
@@ -164,12 +166,12 @@ fun AdBlockerSettingsScreen(
                             )
                             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(
-                                    text = "Aktifkan AdBlock di Browser",
+                                    text = stringResource(R.string.adblock_enable_title),
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = DanywhereColors.OnSurface,
                                 )
                                 Text(
-                                    text = "$blockedCount iklan / tracker diblokir sesi ini",
+                                    text = stringResource(R.string.adblock_blocked_session_fmt, blockedCount),
                                     style = MonoSmallStyle,
                                     color = DanywhereColors.AuroraCyan,
                                 )
@@ -194,7 +196,7 @@ fun AdBlockerSettingsScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         ActionChip(
-                            label = "Reset counter",
+                            label = stringResource(R.string.adblock_reset_counter),
                             onClick = {
                                 onResetCounter()
                                 feedbackError = false
@@ -202,7 +204,7 @@ fun AdBlockerSettingsScreen(
                             },
                         )
                         ActionChip(
-                            label = "Reset default uBOL",
+                            label = stringResource(R.string.adblock_reset_defaults),
                             icon = Icons.Rounded.RestartAlt,
                             onClick = {
                                 onResetDefaults()
@@ -219,7 +221,7 @@ fun AdBlockerSettingsScreen(
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "Mode penyaringan default",
+                    text = stringResource(R.string.adblock_mode_section),
                     style = MaterialTheme.typography.labelSmall,
                     color = DanywhereColors.OnSurface.copy(alpha = 0.85f),
                 )
@@ -286,7 +288,7 @@ fun AdBlockerSettingsScreen(
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "Proteksi lanjutan",
+                    text = stringResource(R.string.adblock_advanced_section),
                     style = MaterialTheme.typography.labelSmall,
                     color = DanywhereColors.OnSurface.copy(alpha = 0.85f),
                 )
@@ -296,29 +298,29 @@ fun AdBlockerSettingsScreen(
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
                         ToggleRow(
-                            title = "Filter kosmetik (sembunyikan elemen)",
-                            subtitle = "Injeksi CSS ringan untuk menyembunyikan banner/overlay kosong.",
+                            title = stringResource(R.string.adblock_cosmetic_title),
+                            subtitle = stringResource(R.string.adblock_cosmetic_subtitle),
                             checked = config.cosmeticFiltering,
                             onCheckedChange = onToggleCosmetic,
                         )
                         HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
                         ToggleRow(
-                            title = "Blokir redirect popup iklan",
-                            subtitle = "Cegah navigasi otomatis ke domain popup/ad-redirect.",
+                            title = stringResource(R.string.adblock_popups_title),
+                            subtitle = stringResource(R.string.adblock_popups_subtitle),
                             checked = config.blockPopups,
                             onCheckedChange = onToggleBlockPopups,
                         )
                         HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
                         ToggleRow(
-                            title = "Strict Anti-Redirect Guard",
-                            subtitle = "Tahan redirect lintas domain tanpa klik link asli (ala Stargon).",
+                            title = stringResource(R.string.adblock_strict_redirect_title),
+                            subtitle = stringResource(R.string.adblock_strict_redirect_subtitle),
                             checked = config.strictRedirectGuard,
                             onCheckedChange = onToggleStrictRedirect,
                         )
                         HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
                         ToggleRow(
-                            title = "Blokir cookie pihak ketiga",
-                            subtitle = "Otomatis nonaktif di mode Optimal & Ketat (tetap bisa di-whitelist).",
+                            title = stringResource(R.string.adblock_3p_cookies_title),
+                            subtitle = stringResource(R.string.adblock_3p_cookies_subtitle),
                             checked = config.blockThirdPartyCookies,
                             onCheckedChange = onToggleBlockThirdPartyCookies,
                         )
@@ -331,7 +333,7 @@ fun AdBlockerSettingsScreen(
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "Filter list resmi (aktif di Dasar, Optimal & Ketat)",
+                    text = stringResource(R.string.adblock_lists_section),
                     style = MaterialTheme.typography.labelSmall,
                     color = DanywhereColors.OnSurface.copy(alpha = 0.85f),
                 )
@@ -356,17 +358,22 @@ fun AdBlockerSettingsScreen(
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             Text(
-                                text = "Aturan aktif: ${filterStatus.stats.networkRuleCount} network · ${filterStatus.stats.popupDomainCount} popup · ${filterStatus.stats.globalCosmeticCount + filterStatus.stats.cosmeticDomainCount} kosmetik",
+                                text = stringResource(
+                                    R.string.adblock_rules_stats_fmt,
+                                    filterStatus.stats.networkRuleCount,
+                                    filterStatus.stats.popupDomainCount,
+                                    filterStatus.stats.globalCosmeticCount + filterStatus.stats.cosmeticDomainCount,
+                                ),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = DanywhereColors.OnSurface,
                             )
                             Text(
-                                text = "List termuat: ${filterStatus.loadedListCount} · Update terakhir: $lastUpdateLabel",
+                                text = stringResource(R.string.adblock_lists_loaded_fmt, filterStatus.loadedListCount, lastUpdateLabel),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = DanywhereColors.OnSurfaceMuted,
                             )
                             ActionChip(
-                                label = if (isRefreshingFilters) "Memperbarui..." else "Perbarui Filter List",
+                                label = if (isRefreshingFilters) stringResource(R.string.settings_engine_updating) else stringResource(R.string.adblock_refresh_lists),
                                 icon = Icons.Rounded.RestartAlt,
                                 accent = true,
                                 onClick = {
@@ -395,11 +402,11 @@ fun AdBlockerSettingsScreen(
         // Custom filter list URLs
         item {
             DomainEditorPanel(
-                title = "URL Filter List tambahan (satu per baris)",
-                subtitle = "Format EasyList/AdGuard/uBlock (.txt) dari sumber pilihanmu.",
+                title = stringResource(R.string.adblock_custom_lists_title),
+                subtitle = stringResource(R.string.adblock_custom_lists_subtitle),
                 value = customFilterUrlsInput,
                 placeholder = "https://example.com/custom-filters.txt",
-                buttonLabel = "Simpan URL filter",
+                buttonLabel = stringResource(R.string.action_save),
                 onValueChange = { customFilterUrlsInput = it },
                 onSave = {
                     onSaveCustomFilterUrls(customFilterUrlsInput)
@@ -413,7 +420,7 @@ fun AdBlockerSettingsScreen(
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "Aturan situs (Popup & Redirect)",
+                    text = stringResource(R.string.adblock_site_rules_section),
                     style = MaterialTheme.typography.labelSmall,
                     color = DanywhereColors.OnSurface.copy(alpha = 0.85f),
                 )
@@ -430,7 +437,7 @@ fun AdBlockerSettingsScreen(
                     ) {
                         if (blockedList.isEmpty() && allowedList.isEmpty()) {
                             Text(
-                                text = "Belum ada situs yang disimpan dari dialog popup/redirect.",
+                                text = stringResource(R.string.adblock_site_rules_empty),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = DanywhereColors.OnSurfaceMuted,
                                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
@@ -452,13 +459,13 @@ fun AdBlockerSettingsScreen(
                                         modifier = Modifier.weight(1f),
                                     )
                                     Text(
-                                        text = "Ditolak",
+                                        text = stringResource(R.string.adblock_blocked),
                                         style = MaterialTheme.typography.labelSmall,
                                         color = DanywhereColors.AuroraViolet,
                                     )
                                     Icon(
                                         imageVector = Icons.Rounded.Close,
-                                        contentDescription = "Hapus $host dari daftar tolak",
+                                        contentDescription = "${stringResource(R.string.action_delete)} $host",
                                         tint = DanywhereColors.OnSurfaceMuted,
                                         modifier = Modifier
                                             .size(20.dp)
@@ -488,13 +495,13 @@ fun AdBlockerSettingsScreen(
                                         modifier = Modifier.weight(1f),
                                     )
                                     Text(
-                                        text = "Diizinkan",
+                                        text = stringResource(R.string.adblock_allowed),
                                         style = MaterialTheme.typography.labelSmall,
                                         color = DanywhereColors.AuroraEmerald,
                                     )
                                     Icon(
                                         imageVector = Icons.Rounded.Close,
-                                        contentDescription = "Hapus $host dari daftar izin",
+                                        contentDescription = "${stringResource(R.string.action_delete)} $host",
                                         tint = DanywhereColors.OnSurfaceMuted,
                                         modifier = Modifier
                                             .size(20.dp)
@@ -515,11 +522,11 @@ fun AdBlockerSettingsScreen(
         // Custom allowlist / whitelist
         item {
             DomainEditorPanel(
-                title = "Whitelist domain (satu per baris)",
-                subtitle = "Situs ini selalu bebas dari blokir iklan (termasuk none di uBOL).",
+                title = stringResource(R.string.adblock_whitelist_title),
+                subtitle = stringResource(R.string.adblock_whitelist_subtitle),
                 value = allowedInput,
                 placeholder = "www.linkvegastheme.com",
-                buttonLabel = "Simpan whitelist",
+                buttonLabel = stringResource(R.string.action_save),
                 onValueChange = { allowedInput = it },
                 onSave = {
                     onSaveCustomAllowed(allowedInput)
@@ -532,11 +539,11 @@ fun AdBlockerSettingsScreen(
         // Custom blocklist
         item {
             DomainEditorPanel(
-                title = "Blocklist domain tambahan (satu per baris)",
-                subtitle = "Paksa blokir semua request dari domain ini.",
+                title = stringResource(R.string.adblock_blocklist_title),
+                subtitle = stringResource(R.string.adblock_blocklist_subtitle),
                 value = blockedInput,
                 placeholder = "ads.contoh.com",
-                buttonLabel = "Simpan blocklist",
+                buttonLabel = stringResource(R.string.action_save),
                 onValueChange = { blockedInput = it },
                 onSave = {
                     onSaveCustomBlocked(blockedInput)
@@ -550,7 +557,7 @@ fun AdBlockerSettingsScreen(
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "Konfigurasi JSON (my-ubol-settings.json)",
+                    text = stringResource(R.string.adblock_json_section),
                     style = MaterialTheme.typography.labelSmall,
                     color = DanywhereColors.OnSurface.copy(alpha = 0.85f),
                 )
@@ -565,7 +572,7 @@ fun AdBlockerSettingsScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Text(
-                            text = "Tempel isi file my-ubol-settings.json untuk menerapkan filteringModes (none/basic/optimal/complete).",
+                            text = stringResource(R.string.adblock_json_hint),
                             style = MaterialTheme.typography.bodySmall,
                             color = DanywhereColors.OnSurfaceMuted,
                         )
@@ -587,7 +594,7 @@ fun AdBlockerSettingsScreen(
                             )
                         }
                         ActionChip(
-                            label = "Terapkan JSON",
+                            label = stringResource(R.string.adblock_json_apply),
                             accent = true,
                             onClick = {
                                 val res = onImportUbolJson(jsonInput)
@@ -617,7 +624,7 @@ fun AdBlockerSettingsScreen(
 
         item {
             Text(
-                text = "Catatan: Android WebView tidak mendukung ekstensi Chromium/Firefox asli (uBO/uBOL). Halaman ini menjalankan engine native Danywhere dengan format aturan yang kompatibel.",
+                text = stringResource(R.string.adblock_note),
                 style = MaterialTheme.typography.bodySmall,
                 color = DanywhereColors.OnSurfaceMuted,
             )

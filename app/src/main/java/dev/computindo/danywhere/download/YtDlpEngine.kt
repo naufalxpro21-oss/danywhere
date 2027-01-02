@@ -41,9 +41,70 @@ class LoginRequiredException(
 ) : IllegalStateException(message)
 
 class YtDlpEngine(private val context: Context) {
+    private data class MetadataCacheKey(
+        val normalizedUrl: String,
+        val hasCookies: Boolean,
+    )
+
+    private data class MetadataCacheEntry(
+        val metadata: MediaMetadata,
+        val cachedAtMs: Long,
+    )
+
     private val initMutex = Mutex()
     @Volatile
     private var initialized = false
+
+    private val metadataCache = object : java.util.LinkedHashMap<MetadataCacheKey, MetadataCacheEntry>(
+        METADATA_CACHE_MAX_ENTRIES,
+        0.75f,
+        true,
+    ) {
+        override fun removeEldestEntry(
+            eldest: MutableMap.MutableEntry<MetadataCacheKey, MetadataCacheEntry>?,
+        ): Boolean = size > METADATA_CACHE_MAX_ENTRIES
+    }
+
+    private fun normalizeCacheUrl(url: String): String =
+        LinkParser.normalizeInstagramUrl(url.trim())
+            .substringBefore('#')
+            .trimEnd('/')
+
+    private fun getCachedMetadata(url: String, hasCookies: Boolean): MediaMetadata? {
+        val key = MetadataCacheKey(normalizeCacheUrl(url), hasCookies)
+        val now = System.currentTimeMillis()
+        synchronized(metadataCache) {
+            val entry = metadataCache[key] ?: return null
+            if (now - entry.cachedAtMs > METADATA_CACHE_TTL_MS) {
+                metadataCache.remove(key)
+                return null
+            }
+            return entry.metadata
+        }
+    }
+
+    private fun putCachedMetadata(url: String, hasCookies: Boolean, metadata: MediaMetadata) {
+        val key = MetadataCacheKey(normalizeCacheUrl(url), hasCookies)
+        val entry = MetadataCacheEntry(metadata = metadata, cachedAtMs = System.currentTimeMillis())
+        synchronized(metadataCache) {
+            metadataCache[key] = entry
+        }
+    }
+
+    private fun extractSafeFormatHeaders(headers: Map<String, String>?): Map<String, String> {
+        if (headers.isNullOrEmpty()) return emptyMap()
+        return buildMap<String, String> {
+            for ((key, value) in headers) {
+                if (key.isNotBlank() &&
+                    value.isNotBlank() &&
+                    !key.equals("Cookie", ignoreCase = true) &&
+                    !key.equals("Authorization", ignoreCase = true)
+                ) {
+                    put(key, value)
+                }
+            }
+        }
+    }
 
     suspend fun ensureInitialized() {
         if (initialized) return
@@ -63,12 +124,22 @@ class YtDlpEngine(private val context: Context) {
         userAgent: String? = null,
         cookieHeader: String? = null,
     ): MediaMetadata {
-        ensureInitialized()
         return withContext(Dispatchers.IO) {
             val hasCookies = cookieFile != null && cookieFile.exists() && cookieFile.length() > 0L
+            getCachedMetadata(parsed.url, hasCookies)?.let { return@withContext it }
+            ensureInitialized()
+            getCachedMetadata(parsed.url, hasCookies)?.let { return@withContext it }
             val request = YoutubeDLRequest(parsed.url).apply {
                 if (!isInstagramHighlightUrl(parsed.url) && !isInstagramStoryUrl(parsed.url)) {
                     addOption("--no-playlist")
+                }
+                addOption("--extractor-retries", "1")
+                addOption("--socket-timeout", "15")
+                addOption("--no-warnings")
+                when (parsed.platform) {
+                    Platform.YOUTUBE -> addOption("--extractor-args", "youtube:player_client=android_vr,ios,web")
+                    Platform.X -> addOption("--extractor-args", "twitter:api=syndication")
+                    else -> Unit
                 }
                 if (!userAgent.isNullOrBlank()) {
                     addOption("--user-agent", userAgent)
@@ -104,6 +175,13 @@ class YtDlpEngine(private val context: Context) {
                 } else {
                     null
                 }
+                val directUrl = f.url?.takeIf {
+                    it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true)
+                }
+                val safeHeaders = extractSafeFormatHeaders(f.httpHeaders)
+                val isProgressive = directUrl != null &&
+                    !f.vcodec.isNullOrBlank() && f.vcodec != "none" &&
+                    !f.acodec.isNullOrBlank() && f.acodec != "none"
                 RawMediaFormat(
                     formatId = f.formatId.orEmpty(),
                     ext = f.ext,
@@ -111,6 +189,9 @@ class YtDlpEngine(private val context: Context) {
                     vcodec = f.vcodec,
                     acodec = f.acodec,
                     fileSizeBytes = directSize ?: estimatedFromTbr,
+                    directUrl = directUrl,
+                    httpHeaders = safeHeaders,
+                    isDirectProgressive = isProgressive,
                 )
             }
             val options = FormatSelector.buildOptions(rawFormats)
@@ -123,7 +204,7 @@ class YtDlpEngine(private val context: Context) {
                 ?: info.formats.orEmpty().firstOrNull { !it.url.isNullOrBlank() && it.acodec != "none" }
             val resolvedPreviewUrl = info.url?.takeIf { it.startsWith("http") }
                 ?: bestProgressive?.url?.takeIf { it.startsWith("http") }
-            val previewHeaders = buildMap {
+            val previewHeaders = buildMap<String, String> {
                 if (!userAgent.isNullOrBlank()) put("User-Agent", userAgent)
                 if (!cookieHeader.isNullOrBlank()) put("Cookie", cookieHeader)
                 val origin = runCatching {
@@ -132,7 +213,7 @@ class YtDlpEngine(private val context: Context) {
                 }.getOrNull()
                 if (!origin.isNullOrBlank()) put("Referer", origin)
             }
-            MediaMetadata(
+            val metadata = MediaMetadata(
                 sourceUrl = parsed.url,
                 title = info.title?.takeIf { it.isNotBlank() } ?: "Media ${parsed.platform.displayName}",
                 platform = parsed.platform,
@@ -142,6 +223,8 @@ class YtDlpEngine(private val context: Context) {
                 previewUrl = resolvedPreviewUrl,
                 previewHeaders = previewHeaders,
             )
+            putCachedMetadata(parsed.url, hasCookies, metadata)
+            metadata
         }
     }
 
@@ -376,6 +459,9 @@ class YtDlpEngine(private val context: Context) {
     }
 
     companion object {
+        private const val METADATA_CACHE_MAX_ENTRIES = 20
+        private const val METADATA_CACHE_TTL_MS = 5 * 60 * 1000L
+
         fun formatUpdateFailureMessage(errorDetail: String, currentVersion: String): String {
             val readable = currentVersion.isNotBlank() &&
                 !currentVersion.equals("Tidak terbaca", ignoreCase = true) &&

@@ -6,6 +6,7 @@ import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -20,6 +21,8 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayInputStream
+import java.net.URI
 import kotlin.coroutines.resume
 
 data class InstagramWebViewMedia(
@@ -85,6 +88,79 @@ data class InstagramWebViewMedia(
  */
 object InstagramWebViewExtractor {
     private const val EXTRACT_TIMEOUT_MS = 16_000L
+    private const val POLL_INTERVAL_MS = 150L
+    private const val POLL_MAX_MS = 3_500L
+
+    private val BLOCKED_EXTENSIONS = listOf(
+        ".jpg", ".jpeg", ".png", ".webp", ".gif", ".svg", ".ico",
+        ".mp4", ".m4s", ".ts", ".webm",
+        ".woff", ".woff2", ".ttf",
+        ".css",
+    )
+
+    private val BLOCKED_ANALYTICS_HOSTS = listOf(
+        "google-analytics.com",
+        "googletagmanager.com",
+        "doubleclick.net",
+        "googlesyndication.com",
+        "googleadservices.com",
+        "connect.facebook.net",
+        "pixel.facebook.com",
+        "analytics.tiktok.com",
+        "mon.tiktokv.com",
+        "mcs-va.tiktokv.com",
+        "log-va.tiktokv.com",
+        "log16-normal-useast5.tiktokv.us",
+        "byteoversea.com",
+        "sgsnssdk.com",
+        "scorecardresearch.com",
+        "hotjar.com",
+        "sentry.io",
+        "amplitude.com",
+        "mixpanel.com",
+        "branch.io",
+        "appsflyer.com",
+        "adjust.com",
+        "ads-twitter.com",
+        "analytics.twitter.com",
+    )
+
+    internal fun shouldBlockResource(rawUrl: String?): Boolean {
+        if (rawUrl.isNullOrBlank()) return false
+        val path = rawUrl.lowercase().substringBefore('?').substringBefore('#')
+        if (BLOCKED_EXTENSIONS.any { path.endsWith(it) }) return true
+        val host = runCatching { URI(rawUrl).host?.lowercase().orEmpty() }.getOrDefault("")
+        return host.isNotEmpty() && BLOCKED_ANALYTICS_HOSTS.any { blocked ->
+            host == blocked || host.endsWith(".$blocked")
+        }
+    }
+
+    internal fun emptyResourceResponse(): WebResourceResponse =
+        WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
+
+    private val READY_PROBE_JS = """
+        (function() {
+          try {
+            var scripts = document.querySelectorAll('script[type="application/json"]');
+            for (var i = 0; i < scripts.length; i++) {
+              var t = scripts[i].textContent || '';
+              if (t.indexOf('xig_polaris_media') !== -1 || t.indexOf('video_versions') !== -1 || t.indexOf('image_versions2') !== -1 || t.indexOf('carousel_media') !== -1) {
+                return '1';
+              }
+            }
+            var videos = document.querySelectorAll('video');
+            for (var j = 0; j < videos.length; j++) {
+              var s = videos[j].currentSrc || videos[j].src || '';
+              if (s.indexOf('http') === 0) return '1';
+              var sources = videos[j].querySelectorAll('source');
+              for (var k = 0; k < sources.length; k++) {
+                if (sources[k].src && sources[k].src.indexOf('http') === 0) return '1';
+              }
+            }
+          } catch (e) {}
+          return '0';
+        })();
+    """.trimIndent()
 
     private val EXTRACT_JS = """
         (function() {
@@ -117,7 +193,7 @@ object InstagramWebViewExtractor {
             });
             document.querySelectorAll('script[type="application/json"]').forEach(function(sc) {
               var t = sc.textContent || '';
-              if (t.indexOf('xig_polaris_media') !== -1 || t.indexOf('image_versions2') !== -1 || t.indexOf('video_versions') !== -1) {
+              if (t.indexOf('xig_polaris_media') !== -1 || t.indexOf('image_versions2') !== -1 || t.indexOf('video_versions') !== -1 || t.indexOf('carousel_media') !== -1) {
                 scripts.push(t.slice(0, 180000));
               }
             });
@@ -134,7 +210,7 @@ object InstagramWebViewExtractor {
         sourceUrl: String,
     ): InstagramWebViewMedia? = withTimeoutOrNull(EXTRACT_TIMEOUT_MS) {
         val shortcode = InstagramApiClient.extractShortcode(sourceUrl)
-        val candidates = buildList {
+        val candidates = buildList<String> {
             add(sourceUrl)
             if (!shortcode.isNullOrBlank()) {
                 add("https://www.instagram.com/p/$shortcode/embed/captioned/")
@@ -163,8 +239,8 @@ object InstagramWebViewExtractor {
                 cm.setAcceptThirdPartyCookies(this, true)
                 settings.javaScriptEnabled = true
                 settings.domStorageEnabled = true
-                settings.loadsImagesAutomatically = true
-                settings.blockNetworkImage = false
+                settings.loadsImagesAutomatically = false
+                settings.blockNetworkImage = true
                 settings.cacheMode = WebSettings.LOAD_DEFAULT
             }
 
@@ -173,6 +249,18 @@ object InstagramWebViewExtractor {
                 wv.webViewClient = object : WebViewClient() {
                     override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                         return !WebViewNavigationHelper.isHttpOrHttps(request?.url?.toString())
+                    }
+
+                    override fun shouldInterceptRequest(
+                        view: WebView?,
+                        request: WebResourceRequest?,
+                    ): WebResourceResponse? {
+                        val reqUrl = request?.url?.toString()
+                        return if (shouldBlockResource(reqUrl)) {
+                            emptyResourceResponse()
+                        } else {
+                            super.shouldInterceptRequest(view, request)
+                        }
                     }
 
                     override fun onPageFinished(view: WebView?, url: String?) {
@@ -200,7 +288,18 @@ object InstagramWebViewExtractor {
             }
             if (!loaded) return@withContext null
 
-            delay(1800)
+            withTimeoutOrNull(POLL_MAX_MS) {
+                while (true) {
+                    val currentWv = webView ?: break
+                    val ready = suspendCancellableCoroutine<Boolean> { cont ->
+                        currentWv.evaluateJavascript(READY_PROBE_JS) { value ->
+                            if (cont.isActive) cont.resume(value == "\"1\"" || value == "1")
+                        }
+                    }
+                    if (ready) break
+                    delay(POLL_INTERVAL_MS)
+                }
+            }
 
             val activeWv = webView ?: return@withContext null
             val rawJson = suspendCancellableCoroutine<String?> { cont ->

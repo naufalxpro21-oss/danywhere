@@ -19,14 +19,28 @@ import org.junit.Test
 private class InMemoryDownloadDao : DownloadJobDao {
     private val map = MutableStateFlow<Map<String, DownloadJobEntity>>(emptyMap())
     override fun observeAll(): Flow<List<DownloadJobEntity>> =
-        map.map { it.values.sortedByDescending { j -> j.updatedAtMs } }
+        map.map { it.values.sortedByDescending { j -> j.createdAtMs } }
     override fun observeActive(): Flow<List<DownloadJobEntity>> =
         map.map { it.values.filter { j -> j.status == JobStatus.QUEUED || j.status == JobStatus.RUNNING } }
     override fun searchByTitle(query: String): Flow<List<DownloadJobEntity>> =
-        map.map { it.values.filter { j -> j.title.contains(query, ignoreCase = true) } }
+        map.map {
+            it.values
+                .filter { j -> j.title.contains(query, ignoreCase = true) }
+                .sortedByDescending { j -> j.createdAtMs }
+        }
     override suspend fun getById(id: String): DownloadJobEntity? = map.value[id]
     override suspend fun upsert(job: DownloadJobEntity) { map.value = map.value + (job.id to job) }
     override suspend fun updateProgress(
+        id: String,
+        status: JobStatus,
+        progress: Int,
+        downloadedBytes: Long,
+        error: String?,
+    ) {
+        val existing = map.value[id] ?: return
+        map.value = map.value + (id to existing.copy(status = status, progressPercent = progress, downloadedBytes = downloadedBytes, errorMessage = error))
+    }
+    override suspend fun updateStatusAndTime(
         id: String,
         status: JobStatus,
         progress: Int,
@@ -99,5 +113,64 @@ class HistoryViewModelTest {
         )
         vm.deleteSelectedTranscripts(setOf("t1"))
         assertEquals(listOf("t2"), repo.observeTranscripts().first().map { it.id })
+    }
+
+    @Test
+    fun ordersByCreatedAtDescAndStaysStableAcrossProgressUpdates() = runTest {
+        val repo = DanywhereRepository(InMemoryDownloadDao(), InMemoryTranscriptDao())
+        val vm = HistoryViewModel(repo)
+        repo.saveDownloadJob(
+            DownloadJobEntity(
+                id = "j1",
+                sourceUrl = "https://a",
+                title = "Video Satu",
+                platform = "YT",
+                qualityLabel = "720p",
+                mimeType = "video/mp4",
+                status = JobStatus.RUNNING,
+                createdAtMs = 1_000L,
+                updatedAtMs = 1_000L,
+            ),
+        )
+        repo.saveDownloadJob(
+            DownloadJobEntity(
+                id = "j2",
+                sourceUrl = "https://b",
+                title = "Video Dua",
+                platform = "TT",
+                qualityLabel = "720p",
+                mimeType = "video/mp4",
+                status = JobStatus.RUNNING,
+                createdAtMs = 2_000L,
+                updatedAtMs = 2_000L,
+            ),
+        )
+        repo.saveDownloadJob(
+            DownloadJobEntity(
+                id = "j3",
+                sourceUrl = "https://c",
+                title = "Video Tiga",
+                platform = "IG",
+                qualityLabel = "1080p",
+                mimeType = "video/mp4",
+                status = JobStatus.DONE,
+                createdAtMs = 3_000L,
+                updatedAtMs = 9_000L,
+            ),
+        )
+
+        assertEquals(listOf("j3", "j2", "j1"), vm.uiState.first().items.map { it.id })
+
+        repo.updateDownloadProgress("j1", JobStatus.RUNNING, 55, 512L)
+        repo.updateDownloadProgress("j2", JobStatus.RUNNING, 12, 128L)
+        assertEquals(listOf("j3", "j2", "j1"), vm.uiState.first().items.map { it.id })
+        assertEquals(1_000L, repo.getDownloadJob("j1")?.updatedAtMs)
+        assertEquals(2_000L, repo.getDownloadJob("j2")?.updatedAtMs)
+
+        vm.onQueryChange("video")
+        assertEquals(listOf("j3", "j2", "j1"), vm.uiState.first().items.map { it.id })
+
+        repo.updateDownloadProgress("j1", JobStatus.DONE, 100, 1024L)
+        assertEquals(listOf("j3", "j2", "j1"), vm.uiState.first().items.map { it.id })
     }
 }

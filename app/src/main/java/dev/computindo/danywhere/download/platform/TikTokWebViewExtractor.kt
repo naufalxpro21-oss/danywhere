@@ -6,6 +6,7 @@ import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -13,14 +14,18 @@ import dev.computindo.danywhere.data.cookies.CookieExporter
 import dev.computindo.danywhere.download.DownloadFormatOption
 import dev.computindo.danywhere.download.MediaMetadata
 import dev.computindo.danywhere.download.Platform
+import dev.computindo.danywhere.download.network.SafeRedirectInterceptor
 import dev.computindo.danywhere.ui.browser.WebViewNavigationHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 
 data class TikTokWebViewMedia(
@@ -91,6 +96,39 @@ data class TikTokWebViewMedia(
 object TikTokWebViewExtractor {
     const val REFERER = "https://www.tiktok.com/"
     private const val EXTRACT_TIMEOUT_MS = 18_000L
+    private const val POLL_INTERVAL_MS = 150L
+    private const val POLL_MAX_MS = 3_500L
+    private const val FALLBACK_MOBILE_UA =
+        "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+
+    private val httpClient = OkHttpClient.Builder()
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .addInterceptor(SafeRedirectInterceptor())
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
+        .build()
+
+    private val READY_PROBE_JS = """
+        (function() {
+          try {
+            var rEl = document.getElementById('__UNIVERSAL_DATA_FOR_REHYDRATION__');
+            if (rEl && rEl.textContent && rEl.textContent.trim().length > 0) return '1';
+            var sEl = document.getElementById('SIGI_STATE');
+            if (sEl && sEl.textContent && sEl.textContent.trim().length > 0) return '1';
+            var videos = document.querySelectorAll('video');
+            for (var i = 0; i < videos.length; i++) {
+              var s = videos[i].currentSrc || videos[i].src || '';
+              if (s.indexOf('http') === 0) return '1';
+              var srcs = videos[i].querySelectorAll('source');
+              for (var j = 0; j < srcs.length; j++) {
+                if (srcs[j].src && srcs[j].src.indexOf('http') === 0) return '1';
+              }
+            }
+          } catch (e) {}
+          return '0';
+        })();
+    """.trimIndent()
 
     private val EXTRACT_JS = """
         (function() {
@@ -129,11 +167,64 @@ object TikTokWebViewExtractor {
         })();
     """.trimIndent()
 
+    suspend fun fetchFastViaHttp(
+        url: String,
+        cookieHeader: String? = null,
+        userAgent: String? = null,
+    ): TikTokWebViewMedia? = withContext(Dispatchers.IO) {
+        val ua = userAgent?.takeIf { it.isNotBlank() } ?: FALLBACK_MOBILE_UA
+        val headers = buildMap<String, String> {
+            if (!cookieHeader.isNullOrBlank()) put("Cookie", cookieHeader)
+            if (ua.isNotBlank()) put("User-Agent", ua)
+            put("Referer", REFERER)
+        }
+        runCatching {
+            val reqBuilder = Request.Builder()
+                .url(url.trim())
+                .header("User-Agent", ua)
+                .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+                .header("Accept-Language", "id-ID,id;q=0.9,en-US;q=0.8,en;q=0.7")
+                .header("Referer", REFERER)
+                .header("Sec-Fetch-Mode", "navigate")
+                .header("Sec-Fetch-Dest", "document")
+            if (!cookieHeader.isNullOrBlank()) {
+                reqBuilder.header("Cookie", cookieHeader)
+            }
+            val html = httpClient.newCall(reqBuilder.build()).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                resp.body?.string().orEmpty()
+            } ?: return@withContext null
+
+            val rehydration = extractScriptById(html, "__UNIVERSAL_DATA_FOR_REHYDRATION__")
+            val sigi = extractScriptById(html, "SIGI_STATE")
+            if (rehydration.isNullOrBlank() && sigi.isNullOrBlank()) return@withContext null
+
+            val ogTitle = ThreadsExtractor.extractMetaContent(html, "og:title").orEmpty()
+            val ogImage = ThreadsExtractor.extractMetaContent(html, "og:image").orEmpty()
+            parseRehydrationJson(
+                rehydrationJson = rehydration,
+                sigiJson = sigi,
+                fallbackTitle = ogTitle,
+                fallbackCover = ogImage,
+                headers = headers,
+            )
+        }.getOrNull()
+    }
+
+    private fun extractScriptById(html: String, elementId: String): String? {
+        val escaped = Regex.escape(elementId)
+        val regex = Regex(
+            """<script[^>]+id=["']$escaped["'][^>]*>(.*?)</script>""",
+            setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
+        )
+        return regex.find(html)?.groupValues?.getOrNull(1)?.trim()?.takeIf { it.isNotEmpty() }
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     suspend fun extract(context: Context, originalUrl: String): TikTokWebViewMedia? = withContext(Dispatchers.Main) {
         val ua = CookieExporter.sanitizedUserAgent(context)
         val cookieHeader = CookieExporter.exportCookieHeaderForPlatform(Platform.TIKTOK)
-        val headers = buildMap {
+        val headers = buildMap<String, String> {
             if (!cookieHeader.isNullOrBlank()) put("Cookie", cookieHeader)
             if (ua.isNotBlank()) put("User-Agent", ua)
             put("Referer", REFERER)
@@ -149,6 +240,8 @@ object TikTokWebViewExtractor {
                         cm.setAcceptThirdPartyCookies(this, true)
                         settings.javaScriptEnabled = true
                         settings.domStorageEnabled = true
+                        settings.loadsImagesAutomatically = false
+                        settings.blockNetworkImage = true
                         settings.mediaPlaybackRequiresUserGesture = true
                         settings.cacheMode = WebSettings.LOAD_DEFAULT
                         settings.userAgentString = ua
@@ -161,6 +254,18 @@ object TikTokWebViewExtractor {
                             request: WebResourceRequest?,
                         ): Boolean {
                             return !WebViewNavigationHelper.isHttpOrHttps(request?.url?.toString())
+                        }
+
+                        override fun shouldInterceptRequest(
+                            view: WebView?,
+                            request: WebResourceRequest?,
+                        ): WebResourceResponse? {
+                            val reqUrl = request?.url?.toString()
+                            return if (InstagramWebViewExtractor.shouldBlockResource(reqUrl)) {
+                                InstagramWebViewExtractor.emptyResourceResponse()
+                            } else {
+                                super.shouldInterceptRequest(view, request)
+                            }
                         }
 
                         override fun onPageFinished(view: WebView?, url: String?) {
@@ -193,7 +298,18 @@ object TikTokWebViewExtractor {
                 }
                 if (!loaded) return@withTimeoutOrNull null
 
-                delay(1800)
+                withTimeoutOrNull(POLL_MAX_MS) {
+                    while (true) {
+                        val currentWv = webView ?: break
+                        val ready = suspendCancellableCoroutine<Boolean> { cont ->
+                            currentWv.evaluateJavascript(READY_PROBE_JS) { value ->
+                                if (cont.isActive) cont.resume(value == "\"1\"" || value == "1")
+                            }
+                        }
+                        if (ready) break
+                        delay(POLL_INTERVAL_MS)
+                    }
+                }
 
                 val activeWv = webView ?: return@withTimeoutOrNull null
                 suspendCancellableCoroutine<String?> { cont ->

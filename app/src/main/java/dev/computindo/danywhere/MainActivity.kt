@@ -1,13 +1,18 @@
 package dev.computindo.danywhere
 
 import android.Manifest
+import android.app.Activity
+import android.app.PendingIntent
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -47,6 +52,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.Lifecycle
@@ -57,6 +63,7 @@ import dev.computindo.danywhere.data.cookies.CookieExporter
 import dev.computindo.danywhere.data.db.DownloadJobEntity
 import dev.computindo.danywhere.data.db.JobStatus
 import dev.computindo.danywhere.data.db.TranscriptEntity
+import dev.computindo.danywhere.data.settings.AppLocaleApplier
 import dev.computindo.danywhere.data.settings.AppSettings
 import dev.computindo.danywhere.download.DownloadFormatOption
 import dev.computindo.danywhere.download.DownloadService
@@ -65,16 +72,20 @@ import dev.computindo.danywhere.download.LinkParser
 import dev.computindo.danywhere.download.LoginRequiredException
 import dev.computindo.danywhere.download.MediaMetadata
 import dev.computindo.danywhere.download.MediaStoreSaver
+import dev.computindo.danywhere.download.NotificationThumbnailHelper
 import dev.computindo.danywhere.download.ParsedLink
 import dev.computindo.danywhere.download.Platform
 import dev.computindo.danywhere.download.SaveDestination
 import dev.computindo.danywhere.download.SaveTarget
 import dev.computindo.danywhere.download.YtDlpEngine
+import dev.computindo.danywhere.download.network.SafeRedirectInterceptor
 import dev.computindo.danywhere.download.platform.CarouselMediaItem
 import dev.computindo.danywhere.download.platform.CarouselResult
 import dev.computindo.danywhere.download.platform.InstagramApiClient
 import dev.computindo.danywhere.download.platform.InstagramWebViewExtractor
+import dev.computindo.danywhere.download.platform.ThreadsExtractor
 import dev.computindo.danywhere.download.platform.TikTokWebViewExtractor
+import dev.computindo.danywhere.download.platform.XExtractor
 import dev.computindo.danywhere.sniffer.AdBlockConfig
 import dev.computindo.danywhere.sniffer.AdBlockMode
 import dev.computindo.danywhere.sniffer.FilterListRepository
@@ -106,6 +117,7 @@ import dev.computindo.danywhere.ui.onboarding.BackgroundSetupScreen
 import dev.computindo.danywhere.ui.settings.AdBlockerSettingsScreen
 import dev.computindo.danywhere.ui.settings.ConnectedAccountState
 import dev.computindo.danywhere.ui.settings.SettingsScreen
+import dev.computindo.danywhere.ui.settings.SettingsSubRoute
 import dev.computindo.danywhere.ui.share.ShareSheet
 import dev.computindo.danywhere.ui.theme.DanywhereColors
 import dev.computindo.danywhere.ui.theme.DanywhereTheme
@@ -119,9 +131,14 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.TimeUnit
 
 class MainActivity : ComponentActivity() {
     private val incomingSharedText = mutableStateOf<String?>(null)
+
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(AppLocaleApplier.wrap(newBase))
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
@@ -167,6 +184,7 @@ private val LoginPlatforms = listOf(
     Platform.INSTAGRAM,
     Platform.FACEBOOK,
     Platform.THREADS,
+    Platform.X,
 )
 
 private sealed interface PendingSaveRequest {
@@ -221,13 +239,14 @@ private fun DanywhereRoot(
     var selectedRoute by remember { mutableStateOf("home") }
     var browserEverOpened by remember { mutableStateOf(false) }
     var showBackgroundSetup by remember { mutableStateOf(false) }
-    var showAdBlockSettings by remember { mutableStateOf(false) }
+    var settingsSubRoute by remember { mutableStateOf(SettingsSubRoute.None) }
+    val showAdBlockSettings = settingsSubRoute == SettingsSubRoute.AdBlock
     var filterListStatus by remember { mutableStateOf(app.adBlockerEngine.currentFilterStatus()) }
     var isRefreshingFilterLists by remember { mutableStateOf(false) }
     var adBlockCounterTick by remember { mutableIntStateOf(0) }
     var filterScriptVersion by remember { mutableIntStateOf(0) }
 
-    BackHandler(enabled = selectedRoute != "home") {
+    BackHandler(enabled = selectedRoute != "home" && settingsSubRoute == SettingsSubRoute.None) {
         selectedRoute = "home"
     }
 
@@ -236,9 +255,16 @@ private fun DanywhereRoot(
     val scope = rememberCoroutineScope()
 
     val historyViewModel = remember { HistoryViewModel(app.repository) }
-    val historyState by historyViewModel.uiState.collectAsState(initial = HistoryUiState())
-    val activeDownloads by app.repository.observeActiveDownloads().collectAsState(initial = emptyList())
-    val transcripts by app.repository.observeTranscripts().collectAsState(initial = emptyList())
+    val xExtractor = remember { XExtractor() }
+    val safeCarouselClient = remember {
+        OkHttpClient.Builder()
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .addInterceptor(SafeRedirectInterceptor())
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .build()
+    }
     val settings by app.settingsRepository.settings.collectAsState(initial = AppSettings())
 
     var fetchStatusText by remember { mutableStateOf<String?>(null) }
@@ -524,40 +550,173 @@ private fun DanywhereRoot(
             fetchErrorText = null
             fetchStatusText = "Lagi ambil info media dari ${parsed.platform.displayName}..."
             val cookieHeader = CookieExporter.exportCookieHeaderForPlatform(parsed.platform)
-            val platformUserAgent = if (parsed.platform == Platform.INSTAGRAM || parsed.platform == Platform.TIKTOK) {
+            val platformUserAgent = if (
+                parsed.platform == Platform.INSTAGRAM ||
+                parsed.platform == Platform.TIKTOK ||
+                parsed.platform == Platform.THREADS ||
+                parsed.platform == Platform.X
+            ) {
                 CookieExporter.sanitizedUserAgent(context)
             } else {
                 null
             }
             try {
                 if (parsed.platform == Platform.THREADS) {
-                    val videoAttempt = runCatching {
-                        app.threadsExtractor.extract(parsed.url, cookieHeader = cookieHeader)
+                    val unifiedAttempt = runCatching {
+                        app.threadsExtractor.extractUnified(
+                            url = parsed.url,
+                            cookieHeader = cookieHeader,
+                            userAgent = platformUserAgent,
+                            context = context,
+                        )
                     }
-                    val videoMeta = videoAttempt.getOrNull()
-                    if (videoMeta != null) {
-                        pendingMetadata = videoMeta
-                    } else {
-                        val videoErr = videoAttempt.exceptionOrNull()?.message
-                        val carouselAttempt = runCatching {
-                            app.carouselExtractor.extractPhotos(
-                                url = parsed.url,
-                                platform = Platform.THREADS,
-                                cookieHeader = cookieHeader,
+                    val unified = unifiedAttempt.getOrNull()
+                    if (unified?.videoMetadata != null) {
+                        val directUrl = unified.directVideoUrl
+                        if (!directUrl.isNullOrBlank() && unified.videoMetadata.options.size == 1) {
+                            val headers = buildMap<String, String> {
+                                putAll(unified.videoHeaders)
+                                if (unified.videoHeaders.keys.none { it.equals("referer", ignoreCase = true) }) {
+                                    put("Referer", ThreadsExtractor.REFERER)
+                                }
+                            }
+                            pendingSaveRequest = PendingSaveRequest.Stream(
+                                streamUrl = directUrl,
+                                headers = headers,
+                                isHls = directUrl.contains(".m3u8", ignoreCase = true),
+                                suggestedName = unified.videoMetadata.title,
+                                platformLabel = "Threads",
+                                thumbnailUrl = unified.videoMetadata.thumbnailUrl,
                             )
-                        }
-                        val carousel = carouselAttempt.getOrNull()
-                        if (carousel != null) {
-                            pendingCarousel = carousel
                         } else {
-                            throw IllegalStateException(
-                                videoErr?.takeIf { it.isNotBlank() }
-                                    ?: carouselAttempt.exceptionOrNull()?.message
-                                    ?: "Media Threads tidak ditemukan atau akses ditolak.",
-                            )
+                            pendingMetadata = unified.videoMetadata
+                        }
+                        return@launch
+                    }
+                    if (unified?.carousel != null) {
+                        pendingCarousel = unified.carousel
+                        return@launch
+                    }
+                    val threadsErr = unifiedAttempt.exceptionOrNull()?.message
+                    val carouselAttempt = runCatching {
+                        app.carouselExtractor.extractPhotos(
+                            url = parsed.url,
+                            platform = Platform.THREADS,
+                            cookieHeader = cookieHeader,
+                            userAgent = platformUserAgent,
+                        )
+                    }
+                    val carousel = carouselAttempt.getOrNull()
+                    if (carousel != null) {
+                        pendingCarousel = carousel
+                        return@launch
+                    }
+                    throw IllegalStateException(
+                        threadsErr?.takeIf { it.isNotBlank() }
+                            ?: carouselAttempt.exceptionOrNull()?.message
+                            ?: "Media Threads tidak ditemukan atau akses ditolak.",
+                    )
+                }
+
+                if (parsed.platform == Platform.X) {
+                    val xResult = runCatching {
+                        xExtractor.extractUnified(
+                            url = parsed.url,
+                            userAgent = platformUserAgent,
+                        )
+                    }.getOrNull()
+                    if (xResult != null && !xResult.fallbackToYtDlp) {
+                        xResult.metadata?.let { meta ->
+                            pendingMetadata = meta
+                            return@launch
+                        }
+                        xResult.carousel?.let { carousel ->
+                            pendingCarousel = carousel
+                            return@launch
                         }
                     }
-                    return@launch
+                }
+
+                if (parsed.platform == Platform.INSTAGRAM) {
+                    val apiAttempt = runCatching {
+                        val json = if (InstagramApiClient.extractShortcode(parsed.url) != null) {
+                            InstagramApiClient.fetchMediaInfoJson(parsed.url, cookieHeader, platformUserAgent)
+                        } else {
+                            InstagramApiClient.fetchStoryOrHighlightJson(parsed.url, cookieHeader, platformUserAgent)
+                        }
+                        if (json == null) null
+                        else InstagramApiClient.parseVideoMetadataFromApiJson(parsed.url, json) to
+                            InstagramApiClient.parseCarouselFromApiJson(parsed.url, json)
+                    }
+                    val pair = apiAttempt.getOrNull()
+                    if (pair?.first != null) {
+                        val (directUrl, meta) = pair.first!!
+                        val headers = buildMap<String, String> {
+                            if (!platformUserAgent.isNullOrBlank()) put("User-Agent", platformUserAgent)
+                            put("Referer", "https://www.instagram.com/")
+                        }
+                        pendingSaveRequest = PendingSaveRequest.Stream(
+                            streamUrl = directUrl,
+                            headers = headers,
+                            isHls = directUrl.contains(".m3u8", ignoreCase = true),
+                            suggestedName = meta.title,
+                            platformLabel = "Instagram",
+                            thumbnailUrl = meta.thumbnailUrl,
+                        )
+                        return@launch
+                    }
+                    if (pair?.second != null) {
+                        pendingCarousel = pair.second
+                        return@launch
+                    }
+                }
+
+                if (parsed.platform == Platform.TIKTOK) {
+                    val fastMedia = runCatching {
+                        TikTokWebViewExtractor.fetchFastViaHttp(
+                            url = parsed.url,
+                            cookieHeader = cookieHeader,
+                            userAgent = platformUserAgent,
+                        )
+                    }.getOrNull()
+                    fastMedia?.toCarouselResult(parsed.url)?.let { carousel ->
+                        pendingCarousel = carousel
+                        return@launch
+                    }
+                    fastMedia?.toVideoPair(parsed.url)?.let { (directUrl, meta) ->
+                        val headers = buildMap<String, String> {
+                            putAll(fastMedia.headers)
+                            if (fastMedia.headers.keys.none { it.equals("cookie", ignoreCase = true) } && !cookieHeader.isNullOrBlank()) {
+                                put("Cookie", cookieHeader)
+                            }
+                            if (fastMedia.headers.keys.none { it.equals("user-agent", ignoreCase = true) } && !platformUserAgent.isNullOrBlank()) {
+                                put("User-Agent", platformUserAgent)
+                            }
+                            if (fastMedia.headers.keys.none { it.equals("referer", ignoreCase = true) }) {
+                                put("Referer", TikTokWebViewExtractor.REFERER)
+                            }
+                        }
+                        pendingSaveRequest = PendingSaveRequest.Stream(
+                            streamUrl = directUrl,
+                            headers = headers,
+                            isHls = directUrl.contains(".m3u8", ignoreCase = true),
+                            suggestedName = meta.title,
+                            platformLabel = "TikTok",
+                            thumbnailUrl = meta.thumbnailUrl,
+                        )
+                        return@launch
+                    }
+                    if (parsed.url.contains("/photo/", ignoreCase = true)) {
+                        val wvMedia = runCatching {
+                            TikTokWebViewExtractor.extract(context, parsed.url)
+                        }.getOrNull()
+                        wvMedia?.toCarouselResult(parsed.url)?.let { carousel ->
+                            pendingCarousel = carousel
+                            return@launch
+                        }
+                        fetchErrorText = "Foto slideshow TikTok belum bisa diambil. Coba buka lewat tab Browser."
+                        return@launch
+                    }
                 }
 
                 val meta = CookieExporter.withTempCookieFile(context, parsed.platform) { cookieFile ->
@@ -793,8 +952,10 @@ private fun DanywhereRoot(
             fetchStatusText = "Menyimpan ${items.size} foto..."
             val cookieHeader = CookieExporter.exportCookieHeaderForPlatform(result.platform)
             val ua = CookieExporter.defaultUserAgent(context)
-            val client = OkHttpClient()
             var savedCount = 0
+            var firstSavedUri: Uri? = null
+            var firstSavedMime: String = "image/jpeg"
+            var firstPreviewBitmap: Bitmap? = null
             val folderLabel = SaveDestination.folderDisplayLabel(target.relativeSubfolder, target.treeUri)
             withContext(Dispatchers.IO) {
                 val dir = File(context.cacheDir, "carousel_tmp").apply { mkdirs() }
@@ -806,7 +967,7 @@ private fun DanywhereRoot(
                                 if (!cookieHeader.isNullOrBlank()) header("Cookie", cookieHeader)
                             }
                             .build()
-                        client.newCall(req).execute().use { resp ->
+                        safeCarouselClient.newCall(req).execute().use { resp ->
                             if (!resp.isSuccessful) error("HTTP ${resp.code}")
                             val body = resp.body ?: error("Kosong")
                             val temp = File(dir, "img_${UUID.randomUUID()}.${item.ext}")
@@ -818,7 +979,7 @@ private fun DanywhereRoot(
                                     indexOneBased = idx + 1,
                                     ext = item.ext,
                                 )
-                                MediaStoreSaver.saveToTarget(
+                                val savedUri = MediaStoreSaver.saveToTarget(
                                     context = context,
                                     sourceFile = temp,
                                     displayName = name,
@@ -826,6 +987,11 @@ private fun DanywhereRoot(
                                     relativeSubfolder = target.relativeSubfolder,
                                     treeUri = target.treeUri,
                                 )
+                                if (firstSavedUri == null) {
+                                    firstSavedUri = savedUri
+                                    firstSavedMime = item.mimeType
+                                    firstPreviewBitmap = NotificationThumbnailHelper.loadFromFile(temp, item.mimeType)
+                                }
                                 savedCount += 1
                             } finally {
                                 temp.delete()
@@ -836,6 +1002,58 @@ private fun DanywhereRoot(
             }
             fetchStatusText = null
             if (savedCount > 0) {
+                val uriForNotif = firstSavedUri
+                if (uriForNotif != null && NotificationManagerCompat.from(context).areNotificationsEnabled()) {
+                    val notifId = (result.sourceUrl.hashCode() and 0x7fffffff) % 100_000 + 3000
+                    val openIntent = Intent(Intent.ACTION_VIEW).apply {
+                        setDataAndType(uriForNotif, firstSavedMime)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    val openPi = PendingIntent.getActivity(
+                        context,
+                        notifId,
+                        openIntent,
+                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                    )
+                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = firstSavedMime
+                        putExtra(Intent.EXTRA_STREAM, uriForNotif)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    val sharePi = PendingIntent.getActivity(
+                        context,
+                        notifId + 1,
+                        Intent.createChooser(shareIntent, context.getString(R.string.notif_share_chooser)),
+                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                    )
+                    val builder = NotificationCompat.Builder(context, DownloadService.CHANNEL_ID)
+                        .setSmallIcon(android.R.drawable.stat_sys_download_done)
+                        .setContentTitle(context.getString(R.string.notif_carousel_done_title, savedCount))
+                        .setContentText(context.getString(R.string.notif_carousel_done_text, folderLabel))
+                        .setAutoCancel(true)
+                        .setContentIntent(openPi)
+                        .addAction(0, context.getString(R.string.notif_action_open), openPi)
+                        .addAction(0, context.getString(R.string.notif_action_share), sharePi)
+                    firstPreviewBitmap?.let { bmp ->
+                        builder.setLargeIcon(bmp)
+                        builder.setStyle(
+                            NotificationCompat.BigPictureStyle()
+                                .bigPicture(bmp)
+                                .bigLargeIcon(null as Bitmap?),
+                        )
+                    }
+                    runCatching {
+                        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+                        nm.createNotificationChannel(
+                            android.app.NotificationChannel(
+                                DownloadService.CHANNEL_ID,
+                                "Downloads",
+                                android.app.NotificationManager.IMPORTANCE_LOW,
+                            ),
+                        )
+                        NotificationManagerCompat.from(context).notify(notifId, builder.build())
+                    }
+                }
                 snackbarHostState.showSnackbar("$savedCount foto tersimpan di $folderLabel")
             } else {
                 fetchErrorText = "Gagal download foto. Coba login ulang atau buka lewat tab Browser."
@@ -891,14 +1109,31 @@ private fun DanywhereRoot(
                 status = JobStatus.QUEUED,
             )
             app.repository.saveDownloadJob(job)
-            DownloadService.enqueue(
-                context = context,
-                job = job,
-                option = option,
-                customFileName = displayName,
-                targetFolder = target.relativeSubfolder,
-                targetTreeUri = target.treeUri,
-            )
+            if (FormatSelector.shouldUseDirectStream(option)) {
+                val directUrl = option.directUrl!!
+                val headers = buildMap<String, String> {
+                    putAll(option.httpHeaders)
+                }
+                DownloadService.enqueueStream(
+                    context = context,
+                    job = job,
+                    streamUrl = directUrl,
+                    headers = headers,
+                    isHls = directUrl.contains(".m3u8", ignoreCase = true),
+                    fileName = displayName,
+                    targetFolder = target.relativeSubfolder,
+                    targetTreeUri = target.treeUri,
+                )
+            } else {
+                DownloadService.enqueue(
+                    context = context,
+                    job = job,
+                    option = option,
+                    customFileName = displayName,
+                    targetFolder = target.relativeSubfolder,
+                    targetTreeUri = target.treeUri,
+                )
+            }
             pendingMetadata = null
             fetchErrorText = null
             snackbarHostState.showSnackbar("Download dimulai: $displayName")
@@ -1004,8 +1239,9 @@ private fun DanywhereRoot(
         }
     }
 
-    val activeTranscript = remember(activeTranscriptId, transcripts) {
-        activeTranscriptId?.let { id -> transcripts.firstOrNull { it.id == id } }
+    val activeTranscript: TranscriptEntity? = activeTranscriptId?.let { id ->
+        val transcriptList by app.repository.observeTranscripts().collectAsState(initial = emptyList())
+        transcriptList.firstOrNull { it.id == id }
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -1115,7 +1351,7 @@ private fun DanywhereRoot(
                                 burnTrigger = browserBurnTrigger,
                                 adBlocker = app.adBlockerEngine,
                                 filterScriptVersion = filterScriptVersion,
-                                onOpenAdBlockSettings = { showAdBlockSettings = true },
+                                onOpenAdBlockSettings = { settingsSubRoute = SettingsSubRoute.AdBlock },
                                 onAlwaysAllowRedirectHost = { host ->
                                     val norm = AdBlockConfig.normalizeHost(host)
                                     if (norm != null) {
@@ -1159,31 +1395,40 @@ private fun DanywhereRoot(
                             )
                         }
                         when (selectedRoute) {
-                            "home" -> HomeScreen(
-                                hazeState = hazeState,
-                                linkText = homeLinkText,
-                                onLinkTextChange = { homeLinkText = it },
-                                activeDownloads = activeDownloads,
-                                fetchStatusText = fetchStatusText,
-                                fetchErrorText = fetchErrorText,
-                                needsBackgroundSetup = !notificationGranted || !batteryUnrestricted,
-                                onOpenBackgroundSetup = { showBackgroundSetup = true },
-                                onOpenSettings = { selectedRoute = "setelan" },
-                                onDismissError = { fetchErrorText = null },
-                                onDownloadClick = ::fetchLinkMetadata,
-                                onCancelDownload = { job ->
-                                    DownloadService.cancel(context, job.id)
-                                    scope.launch { historyViewModel.markCancelled(job.id) }
-                                },
-                                onTranscribeLinkClick = ::startTranscriptionFromUrl,
-                                onTranscribeFileClick = { audioPickerLauncher.launch("audio/*") },
-                            )
+                            "home" -> {
+                                val homeActiveDownloads by app.repository.observeActiveDownloads().collectAsState(initial = emptyList())
+                                HomeScreen(
+                                    hazeState = hazeState,
+                                    linkText = homeLinkText,
+                                    onLinkTextChange = { homeLinkText = it },
+                                    activeDownloads = homeActiveDownloads,
+                                    fetchStatusText = fetchStatusText,
+                                    fetchErrorText = fetchErrorText,
+                                    needsBackgroundSetup = !notificationGranted || !batteryUnrestricted,
+                                    onOpenBackgroundSetup = { showBackgroundSetup = true },
+                                    onOpenSettings = {
+                                        settingsSubRoute = SettingsSubRoute.None
+                                        selectedRoute = "setelan"
+                                    },
+                                    onDismissError = { fetchErrorText = null },
+                                    onDownloadClick = ::fetchLinkMetadata,
+                                    onCancelDownload = { job ->
+                                        DownloadService.cancel(context, job.id)
+                                        scope.launch { historyViewModel.markCancelled(job.id) }
+                                    },
+                                    onTranscribeLinkClick = ::startTranscriptionFromUrl,
+                                    onTranscribeFileClick = { audioPickerLauncher.launch("audio/*") },
+                                )
+                            }
 
                             "browser" -> Unit
 
-                            "riwayat" -> HistoryScreen(
-                                uiState = historyState,
-                                transcripts = transcripts,
+                            "riwayat" -> {
+                                val riwayatState by historyViewModel.uiState.collectAsState(initial = HistoryUiState())
+                                val riwayatTranscripts by app.repository.observeTranscripts().collectAsState(initial = emptyList())
+                                HistoryScreen(
+                                    uiState = riwayatState,
+                                    transcripts = riwayatTranscripts,
                                 onQueryChange = historyViewModel::onQueryChange,
                                 onCancelJob = { job ->
                                     DownloadService.cancel(context, job.id)
@@ -1210,7 +1455,8 @@ private fun DanywhereRoot(
                                         snackbarHostState.showSnackbar("${ids.size} riwayat transkrip dihapus.")
                                     }
                                 },
-                            )
+                                )
+                            }
 
                             "setelan" -> SettingsScreen(
                                 appVersionLabel = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
@@ -1297,8 +1543,8 @@ private fun DanywhereRoot(
                                     }
                                 },
                                 onOpenBackgroundSetup = { showBackgroundSetup = true },
-                                adBlockStatusLabel = if (adBlockConfig.enabled) adBlockConfig.defaultMode.label else "Nonaktif",
-                                onOpenAdBlockSettings = { showAdBlockSettings = true },
+                                adBlockStatusLabel = if (adBlockConfig.enabled) adBlockConfig.defaultMode.label else stringResource(R.string.status_off),
+                                onOpenAdBlockSettings = { settingsSubRoute = SettingsSubRoute.AdBlock },
                                 appUpdateMessage = appUpdateMessage,
                                 appUpdateProgressPercent = appUpdateProgressPercent,
                                 isCheckingAppUpdate = isCheckingAppUpdate,
@@ -1336,6 +1582,20 @@ private fun DanywhereRoot(
                                     folderPickerLauncher.launch(null)
                                 },
                                 browserCacheSizeLabel = browserCacheBytes?.let { FormatSelector.formatBytesHuman(it) ?: "0 KB" },
+                                appLanguage = settings.appLanguage,
+                                onSelectLanguage = { tag ->
+                                    scope.launch {
+                                        app.settingsRepository.setAppLanguage(tag)
+                                        (context as? Activity)?.let { act ->
+                                            AppLocaleApplier.apply(act, tag)
+                                        }
+                                    }
+                                },
+                                adBlockFilterCount = filterListStatus.loadedListCount,
+                                backgroundReady = notificationGranted && batteryUnrestricted,
+                                hasUpdateAvailable = availableRelease != null,
+                                activeSubRoute = settingsSubRoute,
+                                onNavigateSubRoute = { settingsSubRoute = it },
                             )
                         }
                     }
@@ -1418,7 +1678,7 @@ private fun DanywhereRoot(
                 onResetDefaults = {
                     scope.launch { app.settingsRepository.resetAdBlockDefaults() }
                 },
-                onBack = { showAdBlockSettings = false },
+                onBack = { settingsSubRoute = SettingsSubRoute.None },
                 modifier = Modifier
                     .fillMaxSize()
                     .background(DanywhereColors.Background)
@@ -1426,7 +1686,8 @@ private fun DanywhereRoot(
             )
         }
 
-        val hideChrome = showBackgroundSetup || activeLoginPlatform != null || activeTranscript != null || showAdBlockSettings
+        val hideChrome = showBackgroundSetup || activeLoginPlatform != null || activeTranscript != null ||
+            (selectedRoute == "setelan" && settingsSubRoute != SettingsSubRoute.None) || showAdBlockSettings
         if (!hideChrome) {
             SnackbarHost(
                 hostState = snackbarHostState,
@@ -1436,11 +1697,20 @@ private fun DanywhereRoot(
                     .padding(bottom = 96.dp),
             )
 
+            val localizedTabs = listOf(
+                NavTabItem("home", stringResource(R.string.nav_home), Icons.Rounded.Home),
+                NavTabItem("browser", stringResource(R.string.nav_browser), Icons.Rounded.Language),
+                NavTabItem("riwayat", stringResource(R.string.nav_history), Icons.Rounded.History),
+                NavTabItem("setelan", stringResource(R.string.nav_settings), Icons.Rounded.Settings),
+            )
             GlassNavBar(
-                items = MainTabs,
+                items = localizedTabs,
                 selectedRoute = selectedRoute,
                 hazeState = hazeState,
-                onSelect = { selectedRoute = it },
+                onSelect = { route ->
+                    if (route != "setelan") settingsSubRoute = SettingsSubRoute.None
+                    selectedRoute = route
+                },
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding(),

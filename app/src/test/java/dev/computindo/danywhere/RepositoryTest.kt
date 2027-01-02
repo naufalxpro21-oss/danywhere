@@ -13,13 +13,14 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 private class FakeDownloadJobDao : DownloadJobDao {
     private val items = MutableStateFlow<Map<String, DownloadJobEntity>>(emptyMap())
 
     override fun observeAll(): Flow<List<DownloadJobEntity>> =
-        items.map { it.values.sortedByDescending { j -> j.updatedAtMs } }
+        items.map { it.values.sortedByDescending { j -> j.createdAtMs } }
 
     override fun observeActive(): Flow<List<DownloadJobEntity>> =
         items.map {
@@ -32,7 +33,7 @@ private class FakeDownloadJobDao : DownloadJobDao {
         items.map {
             it.values
                 .filter { j -> j.title.contains(query, ignoreCase = true) }
-                .sortedByDescending { j -> j.updatedAtMs }
+                .sortedByDescending { j -> j.createdAtMs }
         }
 
     override suspend fun getById(id: String): DownloadJobEntity? = items.value[id]
@@ -42,6 +43,24 @@ private class FakeDownloadJobDao : DownloadJobDao {
     }
 
     override suspend fun updateProgress(
+        id: String,
+        status: JobStatus,
+        progress: Int,
+        downloadedBytes: Long,
+        error: String?,
+    ) {
+        val current = items.value[id] ?: return
+        items.value = items.value + (
+            id to current.copy(
+                status = status,
+                progressPercent = progress,
+                downloadedBytes = downloadedBytes,
+                errorMessage = error,
+            )
+            )
+    }
+
+    override suspend fun updateStatusAndTime(
         id: String,
         status: JobStatus,
         progress: Int,
@@ -177,5 +196,58 @@ class RepositoryTest {
         repo.saveTranscript(TranscriptEntity("t2", "s2", "B", "Dua", status = JobStatus.DONE))
         repo.deleteTranscripts(setOf("t1"))
         assertEquals(listOf("t2"), repo.observeTranscripts().first().map { it.id })
+    }
+
+    @Test
+    fun concurrentRunningJobsKeepCreatedOrderOnProgressUpdates() = runTest {
+        val repo = DanywhereRepository(FakeDownloadJobDao(), FakeTranscriptDao())
+        repo.saveDownloadJob(
+            DownloadJobEntity(
+                id = "job-older",
+                sourceUrl = "https://example.com/1",
+                title = "Video Lama",
+                platform = "youtube",
+                qualityLabel = "720p",
+                mimeType = "video/mp4",
+                status = JobStatus.RUNNING,
+                createdAtMs = 1_000L,
+                updatedAtMs = 1_000L,
+            ),
+        )
+        repo.saveDownloadJob(
+            DownloadJobEntity(
+                id = "job-newer",
+                sourceUrl = "https://example.com/2",
+                title = "Video Baru",
+                platform = "youtube",
+                qualityLabel = "1080p",
+                mimeType = "video/mp4",
+                status = JobStatus.RUNNING,
+                createdAtMs = 2_000L,
+                updatedAtMs = 2_000L,
+            ),
+        )
+
+        assertEquals(listOf("job-newer", "job-older"), repo.observeDownloadJobs().first().map { it.id })
+
+        repo.updateDownloadProgress("job-older", JobStatus.RUNNING, 25, 250L)
+        repo.updateDownloadProgress("job-newer", JobStatus.RUNNING, 10, 100L)
+        repo.updateDownloadProgress("job-older", JobStatus.RUNNING, 80, 800L)
+
+        assertEquals(listOf("job-newer", "job-older"), repo.observeDownloadJobs().first().map { it.id })
+        assertEquals(listOf("job-newer", "job-older"), repo.searchDownloadJobs("Video").first().map { it.id })
+
+        val olderAfterProgress = repo.getDownloadJob("job-older")!!
+        val newerAfterProgress = repo.getDownloadJob("job-newer")!!
+        assertEquals(80, olderAfterProgress.progressPercent)
+        assertEquals(10, newerAfterProgress.progressPercent)
+        assertEquals(1_000L, olderAfterProgress.updatedAtMs)
+        assertEquals(2_000L, newerAfterProgress.updatedAtMs)
+
+        repo.updateDownloadProgress("job-older", JobStatus.DONE, 100, 1_000L)
+        val olderDone = repo.getDownloadJob("job-older")!!
+        assertEquals(JobStatus.DONE, olderDone.status)
+        assertTrue(olderDone.updatedAtMs > 1_000L)
+        assertEquals(listOf("job-newer", "job-older"), repo.observeDownloadJobs().first().map { it.id })
     }
 }

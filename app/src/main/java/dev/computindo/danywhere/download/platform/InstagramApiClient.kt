@@ -26,6 +26,7 @@ object InstagramApiClient {
     private const val IG_APP_ID = "936619743392459"
     private const val IG_ASBD_ID = "359341"
     private const val PUBLIC_POST_DOC_ID = "27130156389949648"
+    private const val PUBLIC_TOKEN_CACHE_TTL_MS = 15L * 60L * 1000L
     private const val DEFAULT_MOBILE_UA =
         "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
     private const val DESKTOP_UA =
@@ -226,35 +227,101 @@ object InstagramApiClient {
         error("Instagram API menolak akses ($summary).")
     }
 
+    private data class CachedPublicTokens(
+        val csrfToken: String?,
+        val lsdToken: String?,
+        val expiresAtMs: Long,
+    )
+
+    @Volatile
+    private var cachedPublicTokens: CachedPublicTokens? = null
+    private val tokenCacheLock = Any()
+
+    private fun getOrFetchPublicTokens(
+        userAgent: String,
+        forceRefresh: Boolean = false,
+    ): Pair<String?, String?> {
+        val now = System.currentTimeMillis()
+        if (!forceRefresh) {
+            val cached = cachedPublicTokens
+            if (cached != null && now < cached.expiresAtMs) {
+                return cached.csrfToken to cached.lsdToken
+            }
+        }
+        return synchronized(tokenCacheLock) {
+            val currentNow = System.currentTimeMillis()
+            if (!forceRefresh) {
+                val recheck = cachedPublicTokens
+                if (recheck != null && currentNow < recheck.expiresAtMs) {
+                    return@synchronized recheck.csrfToken to recheck.lsdToken
+                }
+            }
+            var csrfToken: String? = null
+            var lsdToken: String? = null
+            val warmReq = Request.Builder()
+                .url("https://www.instagram.com/")
+                .header("User-Agent", userAgent)
+                .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+                .header("Accept-Language", "en-US,en;q=0.9")
+                .build()
+            runCatching {
+                client.newCall(warmReq).execute().use { resp ->
+                    resp.headers("Set-Cookie").forEach { sc ->
+                        if (sc.startsWith("csrftoken=", ignoreCase = true)) {
+                            csrfToken = sc.substringAfter("=").substringBefore(";").trim().takeIf { it.isNotEmpty() }
+                        }
+                    }
+                    val html = resp.body?.string().orEmpty()
+                    lsdToken = LSD_REGEX.find(html)?.groupValues?.getOrNull(1)
+                        ?: LSD_ALT_REGEX.find(html)?.groupValues?.getOrNull(1)
+                }
+            }
+            if (!csrfToken.isNullOrBlank() || !lsdToken.isNullOrBlank()) {
+                cachedPublicTokens = CachedPublicTokens(
+                    csrfToken = csrfToken,
+                    lsdToken = lsdToken,
+                    expiresAtMs = System.currentTimeMillis() + PUBLIC_TOKEN_CACHE_TTL_MS,
+                )
+            }
+            csrfToken to lsdToken
+        }
+    }
+
     private fun fetchPublicGraphqlJson(
         sourceUrl: String,
         mediaId: String,
         userAgent: String,
     ): JSONObject {
-        var csrfToken: String? = null
-        var lsdToken: String? = null
-        val warmReq = Request.Builder()
-            .url("https://www.instagram.com/")
-            .header("User-Agent", userAgent)
-            .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
-            .header("Accept-Language", "en-US,en;q=0.9")
-            .build()
-        runCatching {
-            client.newCall(warmReq).execute().use { resp ->
-                resp.headers("Set-Cookie").forEach { sc ->
-                    if (sc.startsWith("csrftoken=", ignoreCase = true)) {
-                        csrfToken = sc.substringAfter("=").substringBefore(";").trim().takeIf { it.isNotEmpty() }
-                    }
-                }
-                val html = resp.body?.string().orEmpty()
-                lsdToken = LSD_REGEX.find(html)?.groupValues?.getOrNull(1)
-                    ?: LSD_ALT_REGEX.find(html)?.groupValues?.getOrNull(1)
-            }
+        val hadCache = cachedPublicTokens?.let { System.currentTimeMillis() < it.expiresAtMs } == true
+        var (csrfToken, lsdToken) = getOrFetchPublicTokens(userAgent, forceRefresh = false)
+        var result = executePublicGraphqlRequest(sourceUrl, mediaId, userAgent, csrfToken, lsdToken)
+        if ((result.first == 401 || result.first == 403) && hadCache) {
+            cachedPublicTokens = null
+            val refreshed = getOrFetchPublicTokens(userAgent, forceRefresh = true)
+            csrfToken = refreshed.first
+            lsdToken = refreshed.second
+            result = executePublicGraphqlRequest(sourceUrl, mediaId, userAgent, csrfToken, lsdToken)
         }
+        val (code, body) = result
+        if (code !in 200..299) {
+            error("GraphQL HTTP $code")
+        }
+        if (body.trimStart().startsWith("<")) {
+            error("GraphQL login HTML")
+        }
+        return JSONObject(body)
+    }
 
+    private fun executePublicGraphqlRequest(
+        sourceUrl: String,
+        mediaId: String,
+        userAgent: String,
+        csrfToken: String?,
+        lsdToken: String?,
+    ): Pair<Int, String> {
         val form = FormBody.Builder()
             .apply {
-                if (!lsdToken.isNullOrBlank()) add("lsd", lsdToken!!)
+                if (!lsdToken.isNullOrBlank()) add("lsd", lsdToken)
             }
             .add("fb_api_caller_class", "RelayModern")
             .add("fb_api_req_friendly_name", "PolarisLoggedOutDesktopWWWPostRootContentQuery")
@@ -276,14 +343,7 @@ object InstagramApiClient {
         }
 
         return client.newCall(req.build()).execute().use { resp ->
-            val body = resp.body?.string().orEmpty()
-            if (!resp.isSuccessful) {
-                error("GraphQL HTTP ${resp.code}")
-            }
-            if (body.trimStart().startsWith("<")) {
-                error("GraphQL login HTML")
-            }
-            JSONObject(body)
+            resp.code to resp.body?.string().orEmpty()
         }
     }
 
@@ -413,7 +473,9 @@ object InstagramApiClient {
         if (!blob.contains("xig_polaris_media") &&
             !blob.contains("if_not_gated_logged_out") &&
             !blob.contains("xdt_api__v1__media__shortcode__web_info") &&
-            !blob.contains("image_versions2")
+            !blob.contains("image_versions2") &&
+            !blob.contains("video_versions") &&
+            !blob.contains("carousel_media")
         ) {
             return null
         }

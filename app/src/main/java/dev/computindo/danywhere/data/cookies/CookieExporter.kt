@@ -49,7 +49,7 @@ object CookieExporter {
         Platform.TIKTOK -> listOf("login.tiktok.com", "m.tiktok.com", "tiktok.com", "www.tiktok.com")
         Platform.INSTAGRAM -> listOf("i.instagram.com", "instagram.com", "www.instagram.com")
         Platform.FACEBOOK -> listOf("facebook.com", "m.facebook.com", "web.facebook.com", "www.facebook.com")
-        Platform.THREADS -> listOf("instagram.com", "www.instagram.com", "threads.net", "www.threads.net", "threads.com", "www.threads.com")
+        Platform.THREADS -> listOf("threads.com", "www.threads.com", "instagram.com", "www.instagram.com", "threads.net", "www.threads.net")
         Platform.X -> listOf("twitter.com", "x.com")
         Platform.YOUTUBE -> listOf("youtube.com", "www.youtube.com")
         Platform.PINTEREST -> listOf("pinterest.com", "www.pinterest.com")
@@ -60,7 +60,7 @@ object CookieExporter {
         Platform.TIKTOK -> "https://www.tiktok.com/login"
         Platform.INSTAGRAM -> "https://www.instagram.com/accounts/login/"
         Platform.FACEBOOK -> "https://m.facebook.com/login/"
-        Platform.THREADS -> "https://www.threads.net/login"
+        Platform.THREADS -> "https://www.threads.com/login"
         Platform.X -> "https://x.com/i/flow/login"
         Platform.YOUTUBE -> "https://accounts.google.com/"
         Platform.PINTEREST -> "https://www.pinterest.com/login/"

@@ -34,6 +34,7 @@ data class AppSettings(
     val adBlockConfigJson: String = "",
     val adBlockCustomBlocked: String = "",
     val adBlockCustomAllowed: String = "",
+    val appLanguage: String = AppLocaleApplier.LANG_SYSTEM,
 )
 
 class SettingsRepository(private val dataStore: DataStore<Preferences>) {
@@ -59,6 +60,7 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
             adBlockConfigJson = prefs[KEY_ADBLOCK_CONFIG_JSON].orEmpty(),
             adBlockCustomBlocked = prefs[KEY_ADBLOCK_CUSTOM_BLOCKED].orEmpty(),
             adBlockCustomAllowed = prefs[KEY_ADBLOCK_CUSTOM_ALLOWED].orEmpty(),
+            appLanguage = AppLocaleApplier.normalizeLanguageTag(prefs[KEY_APP_LANGUAGE]),
         )
     }
 
@@ -157,6 +159,10 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
         dataStore.edit { it[KEY_ADBLOCK_CUSTOM_ALLOWED] = raw.trim() }
     }
 
+    suspend fun setAppLanguage(tag: String) {
+        dataStore.edit { it[KEY_APP_LANGUAGE] = AppLocaleApplier.normalizeLanguageTag(tag) }
+    }
+
     suspend fun resetAdBlockDefaults() {
         dataStore.edit {
             it[KEY_ADBLOCK_ENABLED] = true
@@ -195,6 +201,7 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
         private val KEY_ADBLOCK_CONFIG_JSON = stringPreferencesKey("adblock_config_json")
         private val KEY_ADBLOCK_CUSTOM_BLOCKED = stringPreferencesKey("adblock_custom_blocked")
         private val KEY_ADBLOCK_CUSTOM_ALLOWED = stringPreferencesKey("adblock_custom_allowed")
+        private val KEY_APP_LANGUAGE = stringPreferencesKey("app_language")
 
         fun create(context: Context): SettingsRepository = SettingsRepository(context.dataStore)
     }

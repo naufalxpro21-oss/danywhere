@@ -43,6 +43,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.chrisbanes.haze.HazeState
@@ -57,7 +58,14 @@ import dev.computindo.danywhere.ui.theme.MonoSmallStyle
 private fun shouldShowYtDlpUpdateButton(errorText: String?): Boolean {
     if (errorText.isNullOrBlank()) return false
     val low = errorText.lowercase()
-    if (low.contains("http 404") || low.contains("threads") || low.contains("butuh login") || low.contains("link tidak valid")) {
+    if (
+        low.contains("http 404") ||
+        low.contains("threads") ||
+        low.contains("butuh login") ||
+        low.contains("login required") ||
+        low.contains("link tidak valid") ||
+        low.contains("invalid link")
+    ) {
         return false
     }
     return true
@@ -132,7 +140,7 @@ fun HomeScreen(
                     )
                 }
                 Text(
-                    text = "Danywhere",
+                    text = stringResource(R.string.app_name),
                     style = MaterialTheme.typography.headlineMedium,
                     color = DanywhereColors.OnBackground,
                 )
@@ -163,18 +171,18 @@ fun HomeScreen(
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Aktifkan izin notifikasi & baterai",
+                                text = stringResource(R.string.home_setup_banner_title),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = DanywhereColors.OnSurface,
                             )
                             Text(
-                                text = "Biar download tetap jalan saat layar mati.",
+                                text = stringResource(R.string.home_setup_banner_subtitle),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = DanywhereColors.OnSurfaceMuted,
                             )
                         }
                         Text(
-                            text = "Atur",
+                            text = stringResource(R.string.home_setup_banner_action),
                             style = MaterialTheme.typography.labelSmall,
                             color = DanywhereColors.AuroraCyan,
                         )
@@ -210,7 +218,7 @@ fun HomeScreen(
                         Box(modifier = Modifier.weight(1f)) {
                             if (linkText.isEmpty()) {
                                 Text(
-                                    text = "Tempel link di sini",
+                                    text = stringResource(R.string.home_link_placeholder),
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = DanywhereColors.OnSurface.copy(alpha = 0.6f),
                                     maxLines = 1,
@@ -245,12 +253,12 @@ fun HomeScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.ContentPaste,
-                                contentDescription = "Tempel link dari clipboard",
+                                contentDescription = stringResource(R.string.home_paste_desc),
                                 tint = DanywhereColors.AuroraCyan,
                                 modifier = Modifier.size(16.dp),
                             )
                             Text(
-                                text = "Tempel",
+                                text = stringResource(R.string.home_paste),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = DanywhereColors.OnSurface,
                             )
@@ -262,7 +270,7 @@ fun HomeScreen(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         AuroraButton(
-                            label = if (isLoading) "Memproses..." else "Download",
+                            label = if (isLoading) stringResource(R.string.status_processing) else stringResource(R.string.home_download),
                             icon = Icons.Rounded.Download,
                             enabled = !isLoading,
                             onClick = { onDownloadClick(linkText) },
@@ -288,7 +296,7 @@ fun HomeScreen(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = "Transkrip",
+                                text = stringResource(R.string.home_transcribe),
                                 style = MaterialTheme.typography.labelLarge,
                                 color = DanywhereColors.OnSurface,
                                 maxLines = 1,
@@ -315,7 +323,7 @@ fun HomeScreen(
                             modifier = Modifier.size(18.dp),
                         )
                         Text(
-                            text = "Transkrip dari file di HP",
+                            text = stringResource(R.string.home_transcribe_file),
                             style = MaterialTheme.typography.bodyMedium,
                             color = DanywhereColors.OnSurface,
                         )
@@ -385,7 +393,7 @@ fun HomeScreen(
                             )
                             Icon(
                                 imageVector = Icons.Rounded.Close,
-                                contentDescription = "Tutup",
+                                contentDescription = stringResource(R.string.home_dismiss_error_desc),
                                 tint = DanywhereColors.OnSurfaceMuted,
                                 modifier = Modifier
                                     .size(18.dp)
@@ -398,7 +406,7 @@ fun HomeScreen(
                                 horizontalArrangement = Arrangement.End,
                             ) {
                                 Text(
-                                    text = "Update yt-dlp di Setelan",
+                                    text = stringResource(R.string.home_error_update_ytdlp),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = DanywhereColors.AuroraCyan,
                                     modifier = Modifier
@@ -423,7 +431,7 @@ fun HomeScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
-                    text = "Bisa dari:",
+                    text = stringResource(R.string.home_supported_platforms),
                     style = MaterialTheme.typography.labelSmall,
                     color = DanywhereColors.OnSurface.copy(alpha = 0.75f),
                 )
@@ -458,7 +466,7 @@ fun HomeScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "Sedang berjalan",
+                        text = stringResource(R.string.home_active_downloads),
                         style = MaterialTheme.typography.titleMedium,
                         color = DanywhereColors.OnBackground,
                     )
@@ -534,7 +542,7 @@ fun HomeScreen(
                                                 overflow = TextOverflow.Ellipsis,
                                             )
                                             Text(
-                                                text = "${job.platform} • ${job.qualityLabel} • ${if (job.progressPercent > 0) "Mengunduh" else "Menyiapkan"}",
+                                                text = "${job.platform} • ${job.qualityLabel} • ${stringResource(if (job.progressPercent > 0) R.string.status_active else R.string.status_processing)}",
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = DanywhereColors.OnSurfaceMuted,
                                                 maxLines = 1,
@@ -550,7 +558,7 @@ fun HomeScreen(
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Rounded.Close,
-                                                contentDescription = "Batalkan ${job.title}",
+                                                contentDescription = "${stringResource(R.string.action_cancel)} ${job.title}",
                                                 tint = DanywhereColors.OnSurfaceMuted,
                                                 modifier = Modifier.size(18.dp),
                                             )

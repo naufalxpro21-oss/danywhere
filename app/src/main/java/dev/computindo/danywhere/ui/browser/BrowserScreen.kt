@@ -87,6 +87,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -373,7 +374,7 @@ fun BrowserScreen(
                     if (incognitoMode) {
                         Icon(
                             painter = painterResource(R.drawable.ic_incognito),
-                            contentDescription = "Mode Incognito",
+                            contentDescription = stringResource(R.string.browser_incognito_badge),
                             tint = DanywhereColors.AuroraViolet,
                             modifier = Modifier.size(18.dp),
                         )
@@ -388,7 +389,7 @@ fun BrowserScreen(
                     Box(modifier = Modifier.weight(1f)) {
                         if (addressText.isEmpty()) {
                             Text(
-                                text = "Cari atau tempel URL...",
+                                text = stringResource(R.string.browser_url_placeholder),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = DanywhereColors.OnSurfaceMuted,
                                 maxLines = 1,
@@ -417,7 +418,7 @@ fun BrowserScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Close,
-                                contentDescription = "Hapus URL",
+                                contentDescription = stringResource(R.string.action_clear),
                                 tint = DanywhereColors.OnSurfaceMuted,
                                 modifier = Modifier.size(15.dp),
                             )
@@ -440,7 +441,7 @@ fun BrowserScreen(
                         ) {
                             Icon(
                                 imageVector = if (loadProgress in 1..99) Icons.Rounded.Close else Icons.Rounded.Refresh,
-                                contentDescription = if (loadProgress in 1..99) "Berhenti" else "Muat ulang",
+                                contentDescription = if (loadProgress in 1..99) stringResource(R.string.action_cancel) else stringResource(R.string.browser_refresh_desc),
                                 tint = DanywhereColors.OnSurface,
                                 modifier = Modifier.size(17.dp),
                             )
@@ -456,7 +457,7 @@ fun BrowserScreen(
                     val backEnabled = canGoBack || currentLoadedUrl != null
                     val forwardEnabled = canGoForward || (currentLoadedUrl == null && homeForwardUrl != null)
                     Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
-                        BrowserIconBtn(Icons.Rounded.ArrowBack, "Kembali", backEnabled) {
+                        BrowserIconBtn(Icons.Rounded.ArrowBack, stringResource(R.string.browser_back_desc), backEnabled) {
                             val wv = webViewRef.get()
                             if (wv != null && wv.canGoBack()) {
                                 wv.goBack()
@@ -466,7 +467,7 @@ fun BrowserScreen(
                                 returnToHomeState()
                             }
                         }
-                        BrowserIconBtn(Icons.Rounded.ArrowForward, "Maju", forwardEnabled) {
+                        BrowserIconBtn(Icons.Rounded.ArrowForward, stringResource(R.string.browser_forward_desc), forwardEnabled) {
                             val wv = webViewRef.get()
                             if (currentLoadedUrl == null && homeForwardUrl != null) {
                                 val next = homeForwardUrl!!
@@ -478,12 +479,12 @@ fun BrowserScreen(
                                 canGoForward = wv.canGoForward()
                             }
                         }
-                        BrowserIconBtn(Icons.Rounded.Home, "Beranda", currentLoadedUrl != null) {
+                        BrowserIconBtn(Icons.Rounded.Home, stringResource(R.string.nav_home), currentLoadedUrl != null) {
                             returnToHomeState()
                         }
                         BrowserIconBtn(
                             Icons.Rounded.LocalFireDepartment,
-                            "Burn tab & cache",
+                            stringResource(R.string.browser_burn_desc),
                             currentLoadedUrl != null || detectedStreams.isNotEmpty() || homeForwardUrl != null,
                         ) {
                             resetBrowserTab(clearStorageAndCache = true)
@@ -505,7 +506,7 @@ fun BrowserScreen(
                             ) {
                                 Icon(
                                     painter = painterResource(R.drawable.ic_incognito),
-                                    contentDescription = "Mode Incognito",
+                                    contentDescription = stringResource(R.string.browser_incognito_badge),
                                     tint = DanywhereColors.AuroraViolet,
                                     modifier = Modifier.size(18.dp),
                                 )
@@ -539,7 +540,7 @@ fun BrowserScreen(
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Shield,
-                                    contentDescription = "Pengaturan AdBlock",
+                                    contentDescription = stringResource(R.string.browser_adblock_desc),
                                     tint = if (adBlocker.currentConfig().enabled) DanywhereColors.AuroraEmerald else DanywhereColors.OnSurfaceMuted,
                                     modifier = Modifier.size(16.dp),
                                 )
@@ -563,7 +564,7 @@ fun BrowserScreen(
                         ) {
                             Icon(
                                 painter = painterResource(R.drawable.ic_code),
-                                contentDescription = "cURL / M3U8",
+                                contentDescription = stringResource(R.string.browser_manual_input_desc),
                                 tint = DanywhereColors.AuroraCyan,
                                 modifier = Modifier.size(18.dp),
                             )
@@ -605,7 +606,7 @@ fun BrowserScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Text(
-                        text = if (incognitoMode) "Mode Incognito" else "Browser",
+                        text = if (incognitoMode) stringResource(R.string.settings_incognito_title) else stringResource(R.string.nav_browser),
                         style = MaterialTheme.typography.headlineMedium,
                         color = DanywhereColors.OnBackground,
                         textAlign = TextAlign.Center,
@@ -1149,7 +1150,7 @@ fun BrowserScreen(
                             pendingRedirectPrompt = null
                         },
                     ) {
-                        Text(text = "Batal", color = DanywhereColors.OnSurfaceMuted)
+                        Text(text = stringResource(R.string.action_cancel), color = DanywhereColors.OnSurfaceMuted)
                     }
                 },
                 confirmButton = {
@@ -1221,7 +1222,7 @@ fun BrowserScreen(
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                     Text(
-                        text = "${detectedStreams.size} video terdeteksi",
+                        text = stringResource(R.string.browser_streams_detected_fmt, detectedStreams.size),
                         style = MaterialTheme.typography.labelLarge,
                         color = DanywhereColors.OnSurface,
                         maxLines = 1,
@@ -1267,7 +1268,7 @@ fun BrowserScreen(
                 )
                 Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                     Text(
-                        text = "Download halaman ini",
+                        text = stringResource(R.string.browser_download_page),
                         style = MaterialTheme.typography.labelLarge,
                         color = DanywhereColors.OnSurface,
                         maxLines = 1,

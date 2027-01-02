@@ -152,7 +152,7 @@ class CarouselExtractor(
 
         private fun refererForPlatform(platform: Platform): String = when (platform) {
             Platform.INSTAGRAM -> "https://www.instagram.com/"
-            Platform.THREADS -> "https://www.threads.net/"
+            Platform.THREADS -> "https://www.threads.com/"
             Platform.FACEBOOK -> "https://www.facebook.com/"
             Platform.X -> "https://x.com/"
             Platform.PINTEREST -> "https://www.pinterest.com/"

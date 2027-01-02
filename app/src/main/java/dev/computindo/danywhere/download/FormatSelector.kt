@@ -7,6 +7,9 @@ data class RawMediaFormat(
     val vcodec: String?,
     val acodec: String?,
     val fileSizeBytes: Long?,
+    val directUrl: String? = null,
+    val httpHeaders: Map<String, String> = emptyMap(),
+    val isDirectProgressive: Boolean = false,
 )
 
 data class DownloadFormatOption(
@@ -17,10 +20,28 @@ data class DownloadFormatOption(
     val outputExt: String,
     val mimeType: String,
     val estimatedBytes: Long?,
+    val directUrl: String? = null,
+    val httpHeaders: Map<String, String> = emptyMap(),
+    val isDirectProgressive: Boolean = false,
 )
 
 object FormatSelector {
     private val VIDEO_TIERS = listOf(1080, 720, 480)
+
+    private fun isHttpUrl(url: String?): Boolean =
+        !url.isNullOrBlank() &&
+            (url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true))
+
+    private fun isProgressiveVideoAudio(fmt: RawMediaFormat): Boolean {
+        val vc = fmt.vcodec.orEmpty()
+        val ac = fmt.acodec.orEmpty()
+        return vc.isNotBlank() && vc != "none" &&
+            ac.isNotBlank() && ac != "none" &&
+            isHttpUrl(fmt.directUrl)
+    }
+
+    fun shouldUseDirectStream(option: DownloadFormatOption): Boolean =
+        option.isDirectProgressive && isHttpUrl(option.directUrl) && !option.isAudioOnly
 
     fun estimateSizeBytes(
         directBytes: Long?,
@@ -61,6 +82,7 @@ object FormatSelector {
             if (matching.isNotEmpty()) {
                 val best = matching.maxByOrNull { it.fileSizeBytes ?: 0L }!!
                 val sizeEstimate = best.fileSizeBytes?.takeIf { it > 0L }
+                val progressive = isProgressiveVideoAudio(best)
                 options.add(
                     DownloadFormatOption(
                         id = "${tier}p",
@@ -70,6 +92,9 @@ object FormatSelector {
                         outputExt = "mp4",
                         mimeType = "video/mp4",
                         estimatedBytes = sizeEstimate,
+                        directUrl = if (progressive) best.directUrl else null,
+                        httpHeaders = if (progressive) best.httpHeaders else emptyMap(),
+                        isDirectProgressive = progressive,
                     ),
                 )
             }
@@ -79,6 +104,7 @@ object FormatSelector {
         if (options.isEmpty() && videoFormats.isNotEmpty()) {
             val best = videoFormats.maxByOrNull { it.height ?: 0 }!!
             val label = best.height?.let { "${it}p" } ?: "Video terbaik"
+            val progressive = isProgressiveVideoAudio(best)
             options.add(
                 DownloadFormatOption(
                     id = "best_video",
@@ -88,6 +114,9 @@ object FormatSelector {
                     outputExt = "mp4",
                     mimeType = "video/mp4",
                     estimatedBytes = best.fileSizeBytes?.takeIf { it > 0L },
+                    directUrl = if (progressive) best.directUrl else null,
+                    httpHeaders = if (progressive) best.httpHeaders else emptyMap(),
+                    isDirectProgressive = progressive,
                 ),
             )
         }
@@ -103,6 +132,9 @@ object FormatSelector {
                     outputExt = "mp3",
                     mimeType = "audio/mpeg",
                     estimatedBytes = bestAudio?.fileSizeBytes?.takeIf { it > 0L },
+                    directUrl = null,
+                    httpHeaders = emptyMap(),
+                    isDirectProgressive = false,
                 ),
             )
         }

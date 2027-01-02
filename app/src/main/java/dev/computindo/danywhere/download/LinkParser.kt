@@ -106,7 +106,11 @@ object LinkParser {
             host == "tiktok.com" || host.endsWith(".tiktok.com") -> Platform.TIKTOK
             host == "youtube.com" || host.endsWith(".youtube.com") || host == "youtu.be" -> Platform.YOUTUBE
             host == "instagram.com" || host.endsWith(".instagram.com") -> Platform.INSTAGRAM
-            host == "x.com" || host.endsWith(".x.com") || host == "twitter.com" || host.endsWith(".twitter.com") || host == "t.co" -> Platform.X
+            host == "x.com" || host.endsWith(".x.com") ||
+                host == "twitter.com" || host.endsWith(".twitter.com") ||
+                host == "fxtwitter.com" || host.endsWith(".fxtwitter.com") ||
+                host == "vxtwitter.com" || host.endsWith(".vxtwitter.com") ||
+                host == "t.co" -> Platform.X
             host == "facebook.com" || host.endsWith(".facebook.com") || host == "fb.watch" || host == "fb.com" -> Platform.FACEBOOK
             host == "pinterest.com" || host.endsWith(".pinterest.com") || host == "pin.it" -> Platform.PINTEREST
             host == "threads.net" || host.endsWith(".threads.net") || host == "threads.com" || host.endsWith(".threads.com") -> Platform.THREADS
