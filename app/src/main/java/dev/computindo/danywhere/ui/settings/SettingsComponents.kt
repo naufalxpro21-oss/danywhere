@@ -65,7 +65,6 @@ fun SettingsGroup(
         FlatPanel(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(22.dp),
-            backgroundColor = DanywhereColors.Surface.copy(alpha = 0.92f),
             borderColor = DanywhereColors.Outline.copy(alpha = 0.65f),
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {

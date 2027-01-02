@@ -493,7 +493,6 @@ private fun ConnectedAccountsSubScreen(
             FlatPanel(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(22.dp),
-                backgroundColor = DanywhereColors.Surface.copy(alpha = 0.92f),
                 borderColor = DanywhereColors.Outline.copy(alpha = 0.65f),
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
@@ -575,7 +574,6 @@ private fun EngineSettingsSubScreen(
             FlatPanel(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(22.dp),
-                backgroundColor = DanywhereColors.Surface.copy(alpha = 0.92f),
                 borderColor = DanywhereColors.Outline.copy(alpha = 0.65f),
             ) {
                 Column(
@@ -657,7 +655,6 @@ private fun BrowserPrivacySubScreen(
             FlatPanel(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(22.dp),
-                backgroundColor = DanywhereColors.Surface.copy(alpha = 0.92f),
                 borderColor = DanywhereColors.Outline.copy(alpha = 0.65f),
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
@@ -775,7 +772,6 @@ private fun TranscriptionServerSubScreen(
             FlatPanel(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(22.dp),
-                backgroundColor = DanywhereColors.Surface.copy(alpha = 0.92f),
                 borderColor = DanywhereColors.Outline.copy(alpha = 0.65f),
             ) {
                 Column(
@@ -948,7 +944,6 @@ private fun AppUpdateSubScreen(
             FlatPanel(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(22.dp),
-                backgroundColor = DanywhereColors.Surface.copy(alpha = 0.92f),
                 borderColor = DanywhereColors.Outline.copy(alpha = 0.65f),
             ) {
                 Column(
@@ -1027,7 +1022,6 @@ private fun AboutSubScreen(
             FlatPanel(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(22.dp),
-                backgroundColor = DanywhereColors.Surface.copy(alpha = 0.92f),
                 borderColor = DanywhereColors.Outline.copy(alpha = 0.65f),
             ) {
                 Column(
