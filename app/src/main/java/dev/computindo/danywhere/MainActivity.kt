@@ -41,6 +41,8 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -233,6 +235,16 @@ private sealed interface PendingSaveRequest {
     }
 }
 
+private val SettingsSubRouteSaver = Saver<SettingsSubRoute, String>(
+    save = { it.name },
+    restore = { name -> SettingsSubRoute.entries.firstOrNull { it.name == name } ?: SettingsSubRoute.None },
+)
+
+private val NullablePlatformSaver = Saver<Platform?, String>(
+    save = { it?.name.orEmpty() },
+    restore = { name -> name.takeIf { it.isNotEmpty() }?.let { raw -> Platform.entries.firstOrNull { it.name == raw } } },
+)
+
 @Composable
 private fun DanywhereRoot(
     app: DanywhereApp,
@@ -247,19 +259,17 @@ private fun DanywhereRoot(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    var selectedRoute by remember { mutableStateOf("home") }
-    var browserEverOpened by remember { mutableStateOf(false) }
-    var showBackgroundSetup by remember { mutableStateOf(false) }
-    var settingsSubRoute by remember { mutableStateOf(SettingsSubRoute.None) }
+    var selectedRoute by rememberSaveable { mutableStateOf("home") }
+    var browserEverOpened by rememberSaveable { mutableStateOf(false) }
+    var showBackgroundSetup by rememberSaveable { mutableStateOf(false) }
+    var settingsSubRoute by rememberSaveable(stateSaver = SettingsSubRouteSaver) {
+        mutableStateOf(SettingsSubRoute.None)
+    }
     val showAdBlockSettings = settingsSubRoute == SettingsSubRoute.AdBlock
     var filterListStatus by remember { mutableStateOf(app.adBlockerEngine.currentFilterStatus()) }
     var isRefreshingFilterLists by remember { mutableStateOf(false) }
     var adBlockCounterTick by remember { mutableIntStateOf(0) }
     var filterScriptVersion by remember { mutableIntStateOf(0) }
-
-    BackHandler(enabled = selectedRoute != "home" && settingsSubRoute == SettingsSubRoute.None) {
-        selectedRoute = "home"
-    }
 
     val hazeState = remember { HazeState() }
     val snackbarHostState = remember { SnackbarHostState() }
@@ -270,7 +280,7 @@ private fun DanywhereRoot(
 
     var fetchStatusText by remember { mutableStateOf<String?>(null) }
     var fetchErrorText by remember { mutableStateOf<String?>(null) }
-    var homeLinkText by remember { mutableStateOf("") }
+    var homeLinkText by rememberSaveable { mutableStateOf("") }
     var pendingMetadata by remember { mutableStateOf<MediaMetadata?>(null) }
     var pendingCarousel by remember { mutableStateOf<CarouselResult?>(null) }
     var pendingSaveRequest by remember { mutableStateOf<PendingSaveRequest?>(null) }
@@ -278,8 +288,10 @@ private fun DanywhereRoot(
     // Slice 3 state: Share + Login
     var pendingShareLink by remember { mutableStateOf<ParsedLink?>(null) }
     var loginPrompt by remember { mutableStateOf<LoginRequiredException?>(null) }
-    var activeLoginPlatform by remember { mutableStateOf<Platform?>(null) }
-    var retryUrlAfterLogin by remember { mutableStateOf<String?>(null) }
+    var activeLoginPlatform by rememberSaveable(stateSaver = NullablePlatformSaver) {
+        mutableStateOf<Platform?>(null)
+    }
+    var retryUrlAfterLogin by rememberSaveable { mutableStateOf<String?>(null) }
     var accountsRefreshTick by remember { mutableIntStateOf(0) }
 
     // Slice 4 state: Browser + Sniffer + Manual Input
@@ -301,7 +313,17 @@ private fun DanywhereRoot(
     var folderPickCallback by remember { mutableStateOf<((String) -> Unit)?>(null) }
 
     // Slice 6 state: Transkrip viewer/progress + Server test
-    var activeTranscriptId by remember { mutableStateOf<String?>(null) }
+    var activeTranscriptId by rememberSaveable { mutableStateOf<String?>(null) }
+
+    BackHandler(
+        enabled = selectedRoute != "home" &&
+            settingsSubRoute == SettingsSubRoute.None &&
+            !showBackgroundSetup &&
+            activeLoginPlatform == null &&
+            activeTranscriptId == null,
+    ) {
+        selectedRoute = "home"
+    }
     var isTestingServer by remember { mutableStateOf(false) }
     var serverTestMessage by remember { mutableStateOf<String?>(null) }
     var serverTestOk by remember { mutableStateOf<Boolean?>(null) }

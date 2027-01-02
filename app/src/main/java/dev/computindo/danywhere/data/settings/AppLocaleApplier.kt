@@ -53,7 +53,9 @@ object AppLocaleApplier {
                 } else {
                     LocaleList.forLanguageTags(normalized)
                 }
-                localeManager.applicationLocales = locales
+                if (localeManager.applicationLocales.toLanguageTags() != locales.toLanguageTags()) {
+                    localeManager.applicationLocales = locales
+                }
             }
         } else if (previous != normalized) {
             activity.recreate()

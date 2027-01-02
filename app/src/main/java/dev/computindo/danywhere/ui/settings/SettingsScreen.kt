@@ -47,6 +47,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -131,8 +132,8 @@ fun SettingsScreen(
     onNavigateSubRoute: (SettingsSubRoute) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
-    var showLanguageDialog by remember { mutableStateOf(false) }
-    var showShareModeDialog by remember { mutableStateOf(false) }
+    var showLanguageDialog by rememberSaveable { mutableStateOf(false) }
+    var showShareModeDialog by rememberSaveable { mutableStateOf(false) }
 
     when (activeSubRoute) {
         SettingsSubRoute.ConnectedAccounts -> {
@@ -434,6 +435,8 @@ private fun ShareActionModePickerDialog(
     onDismiss: () -> Unit,
     onSelect: (ShareActionMode) -> Unit,
 ) {
+    var selectedKey by rememberSaveable(currentMode) { mutableStateOf(currentMode.key) }
+    val selectedMode = ShareActionMode.fromKey(selectedKey)
     val options = listOf(
         Triple(
             ShareActionMode.INSTANT_BACKGROUND,
@@ -465,7 +468,7 @@ private fun ShareActionModePickerDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 options.forEach { (mode, title, desc) ->
-                    val selected = mode == currentMode
+                    val selected = mode == selectedMode
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -481,7 +484,7 @@ private fun ShareActionModePickerDialog(
                                 else DanywhereColors.Outline.copy(alpha = 0.5f),
                                 RoundedCornerShape(14.dp),
                             )
-                            .clickable { onSelect(mode) }
+                            .clickable { selectedKey = mode.key }
                             .padding(horizontal = 14.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -508,10 +511,18 @@ private fun ShareActionModePickerDialog(
                 }
             }
         },
-        confirmButton = {
+        dismissButton = {
             TextButton(onClick = onDismiss) {
                 Text(
-                    text = stringResource(R.string.action_close),
+                    text = stringResource(R.string.action_cancel),
+                    color = DanywhereColors.OnSurfaceMuted,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onSelect(selectedMode) }) {
+                Text(
+                    text = stringResource(R.string.action_apply),
                     color = DanywhereColors.AuroraCyan,
                 )
             }
@@ -525,6 +536,7 @@ private fun LanguagePickerDialog(
     onDismiss: () -> Unit,
     onSelect: (String) -> Unit,
 ) {
+    var selectedTag by rememberSaveable(currentTag) { mutableStateOf(currentTag) }
     val options = listOf(
         AppLocaleApplier.LANG_SYSTEM to stringResource(R.string.settings_language_system),
         AppLocaleApplier.LANG_ID to stringResource(R.string.settings_language_id),
@@ -544,7 +556,7 @@ private fun LanguagePickerDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 options.forEach { (tag, label) ->
-                    val selected = tag == currentTag
+                    val selected = tag == selectedTag
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -560,7 +572,7 @@ private fun LanguagePickerDialog(
                                 else DanywhereColors.Outline.copy(alpha = 0.5f),
                                 RoundedCornerShape(14.dp),
                             )
-                            .clickable { onSelect(tag) }
+                            .clickable { selectedTag = tag }
                             .padding(horizontal = 14.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -580,10 +592,18 @@ private fun LanguagePickerDialog(
                 }
             }
         },
-        confirmButton = {
+        dismissButton = {
             TextButton(onClick = onDismiss) {
                 Text(
-                    text = stringResource(R.string.action_close),
+                    text = stringResource(R.string.action_cancel),
+                    color = DanywhereColors.OnSurfaceMuted,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onSelect(selectedTag) }) {
+                Text(
+                    text = stringResource(R.string.action_apply),
                     color = DanywhereColors.AuroraCyan,
                 )
             }
