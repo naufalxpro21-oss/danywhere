@@ -1,5 +1,6 @@
 package dev.computindo.danywhere.ui.transcribe
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -47,6 +48,8 @@ fun TranscriptResultScreen(
     onExportSrt: (title: String, content: String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    BackHandler(onBack = onBack)
+
     val segments = remember(transcript.segmentsJson) {
         SubtitleExporter.parseSegmentsJson(transcript.segmentsJson)
     }

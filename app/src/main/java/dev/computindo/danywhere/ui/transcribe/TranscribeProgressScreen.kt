@@ -1,5 +1,6 @@
 package dev.computindo.danywhere.ui.transcribe
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -44,6 +45,8 @@ fun TranscribeProgressScreen(
     onCancel: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    BackHandler(onBack = onBack)
+
     val activeStep = when {
         transcript.progressPercent >= 55 -> 3
         transcript.progressPercent >= 45 -> 2

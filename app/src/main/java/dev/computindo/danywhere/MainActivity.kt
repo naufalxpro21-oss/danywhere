@@ -932,6 +932,7 @@ private fun DanywhereRoot(
                                 scope.launch { app.settingsRepository.setOnboardingCompleted(true) }
                                 showBackgroundSetup = false
                             },
+                            onBack = { showBackgroundSetup = false },
                         )
                     }
 

@@ -11,6 +11,7 @@ import android.os.Build
 import android.os.PowerManager
 import android.os.Process
 import android.provider.Settings
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -140,9 +141,12 @@ fun BackgroundSetupScreen(
     onToggleAutostartConfirmed: () -> Unit,
     onToggleRecentsLocked: () -> Unit,
     onDone: () -> Unit,
+    onBack: () -> Unit = onDone,
     autostartDetected: Boolean? = null,
     modifier: Modifier = Modifier,
 ) {
+    BackHandler(onBack = onBack)
+
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 24.dp, bottom = 48.dp),
@@ -160,7 +164,7 @@ fun BackgroundSetupScreen(
                         .clip(RoundedCornerShape(14.dp))
                         .background(DanywhereColors.Surface.copy(alpha = 0.85f))
                         .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(14.dp))
-                        .clickable(onClick = onDone),
+                        .clickable(onClick = onBack),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
