@@ -46,7 +46,7 @@ object CookieExporter {
     )
 
     fun domainsForPlatform(platform: Platform): List<String> = when (platform) {
-        Platform.TIKTOK -> listOf("tiktok.com", "www.tiktok.com", "m.tiktok.com", "login.tiktok.com")
+        Platform.TIKTOK -> listOf("login.tiktok.com", "m.tiktok.com", "tiktok.com", "www.tiktok.com")
         Platform.INSTAGRAM -> listOf("i.instagram.com", "instagram.com", "www.instagram.com")
         Platform.FACEBOOK -> listOf("facebook.com", "m.facebook.com", "web.facebook.com", "www.facebook.com")
         Platform.THREADS -> listOf("instagram.com", "www.instagram.com", "threads.net", "www.threads.net", "threads.com", "www.threads.com")

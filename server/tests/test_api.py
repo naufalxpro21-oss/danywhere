@@ -84,3 +84,56 @@ def test_upload_over_limit_returns_413(tmp_path: Path) -> None:
     )
     assert resp.status_code == 413
     assert list((tmp_path / "uploads").iterdir()) == []
+
+
+def test_upload_rejects_disallowed_extension(tmp_path: Path) -> None:
+    app = create_app(config=_make_config(tmp_path), start_worker=False)
+    client = TestClient(app)
+    headers = {"X-API-Key": "test-secret-key"}
+
+    resp = client.post(
+        "/v1/jobs",
+        headers=headers,
+        files={"file": ("notes.txt", b"hello", "text/plain")},
+    )
+    assert resp.status_code == 400
+    assert list((tmp_path / "uploads").iterdir()) == []
+
+
+def test_delete_processing_job_returns_409(tmp_path: Path) -> None:
+    app = create_app(config=_make_config(tmp_path), start_worker=False)
+    client = TestClient(app)
+    headers = {"X-API-Key": "test-secret-key"}
+
+    up = client.post(
+        "/v1/jobs",
+        headers=headers,
+        files={"file": ("sample.opus", b"OggS-fake-audio", "audio/ogg")},
+    )
+    assert up.status_code == 202
+    job_id = up.json()["job_id"]
+    claimed = app.state.queue.claim_next()
+    assert claimed is not None and claimed.job_id == job_id
+
+    del_resp = client.delete(f"/v1/jobs/{job_id}", headers=headers)
+    assert del_resp.status_code == 409
+
+
+def test_upload_cleans_file_when_enqueue_fails(tmp_path: Path, monkeypatch) -> None:
+    app = create_app(config=_make_config(tmp_path), start_worker=False)
+    client = TestClient(app)
+    headers = {"X-API-Key": "test-secret-key"}
+
+    def boom(*_args, **_kwargs):
+        raise RuntimeError("db failure")
+
+    monkeypatch.setattr(app.state.queue, "enqueue", boom)
+    try:
+        client.post(
+            "/v1/jobs",
+            headers=headers,
+            files={"file": ("sample.opus", b"OggS-fake-audio", "audio/ogg")},
+        )
+    except RuntimeError:
+        pass
+    assert list((tmp_path / "uploads").iterdir()) == []

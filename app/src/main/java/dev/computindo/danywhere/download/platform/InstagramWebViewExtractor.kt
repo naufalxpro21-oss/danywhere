@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -11,7 +12,6 @@ import android.webkit.WebViewClient
 import dev.computindo.danywhere.download.DownloadFormatOption
 import dev.computindo.danywhere.download.MediaMetadata
 import dev.computindo.danywhere.download.Platform
-import dev.computindo.danywhere.ui.browser.NavigationAction
 import dev.computindo.danywhere.ui.browser.WebViewNavigationHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -172,19 +172,28 @@ object InstagramWebViewExtractor {
                 val wv = webView ?: return@suspendCancellableCoroutine cont.resume(false)
                 wv.webViewClient = object : WebViewClient() {
                     override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-                        return when (val action = WebViewNavigationHelper.classifyNavigation(request?.url?.toString())) {
-                            NavigationAction.Allow -> false
-                            is NavigationAction.LoadFallback -> {
-                                view?.loadUrl(action.url)
-                                true
-                            }
-                            NavigationAction.Block -> true
-                        }
+                        return !WebViewNavigationHelper.isHttpOrHttps(request?.url?.toString())
                     }
 
                     override fun onPageFinished(view: WebView?, url: String?) {
                         super.onPageFinished(view, url)
                         if (cont.isActive) cont.resume(true)
+                    }
+
+                    override fun onRenderProcessGone(
+                        view: WebView?,
+                        detail: RenderProcessGoneDetail?,
+                    ): Boolean {
+                        val target = view ?: webView
+                        if (target != null) {
+                            runCatching {
+                                (target.parent as? ViewGroup)?.removeView(target)
+                                target.destroy()
+                            }
+                        }
+                        webView = null
+                        if (cont.isActive) cont.resume(false)
+                        return true
                     }
                 }
                 wv.loadUrl(targetUrl)

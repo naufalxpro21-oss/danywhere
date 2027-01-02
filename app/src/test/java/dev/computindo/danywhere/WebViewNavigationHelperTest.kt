@@ -32,5 +32,18 @@ class WebViewNavigationHelperTest {
         assertEquals(NavigationAction.Block, WebViewNavigationHelper.classifyNavigation("instagram://mainfeed"))
         assertEquals(NavigationAction.Block, WebViewNavigationHelper.classifyNavigation("fb://facewebmodal/f?href=test"))
         assertEquals(NavigationAction.Block, WebViewNavigationHelper.classifyNavigation("snssdk1233://feed"))
+        assertEquals(NavigationAction.Block, WebViewNavigationHelper.classifyNavigation("javascript:alert(1)"))
+        assertEquals(NavigationAction.Block, WebViewNavigationHelper.classifyNavigation("data:text/html,<script>alert(1)</script>"))
+        assertEquals(NavigationAction.Allow, WebViewNavigationHelper.classifyNavigation("blob:https://example.com/1234-5678"))
+    }
+
+    @Test
+    fun isHttpOrHttpsAllowsOnlyStandardWebSchemes() {
+        assertEquals(true, WebViewNavigationHelper.isHttpOrHttps("https://www.tiktok.com/"))
+        assertEquals(true, WebViewNavigationHelper.isHttpOrHttps("http://example.com/a"))
+        assertEquals(false, WebViewNavigationHelper.isHttpOrHttps("javascript:alert(1)"))
+        assertEquals(false, WebViewNavigationHelper.isHttpOrHttps("data:text/html,hi"))
+        assertEquals(false, WebViewNavigationHelper.isHttpOrHttps("blob:https://example.com/id"))
+        assertEquals(false, WebViewNavigationHelper.isHttpOrHttps("about:blank"))
     }
 }

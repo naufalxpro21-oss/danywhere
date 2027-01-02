@@ -100,6 +100,7 @@ import dev.computindo.danywhere.sniffer.DetectedStream
 import dev.computindo.danywhere.sniffer.StreamDetector
 import dev.computindo.danywhere.ui.theme.DanywhereColors
 import dev.computindo.danywhere.ui.theme.MonoSmallStyle
+import java.lang.ref.WeakReference
 import java.util.concurrent.atomic.AtomicReference
 
 private val QuickShortcuts = listOf(
@@ -110,10 +111,19 @@ private val QuickShortcuts = listOf(
     "YouTube" to "https://m.youtube.com/",
 )
 
+private class BrowserSwHolder(
+    val adBlocker: AdBlockerEngine?,
+    val detectorRef: WeakReference<StreamDetector>,
+    val currentUrlRef: WeakReference<AtomicReference<String?>>,
+    val userAgent: String,
+    val onBlocked: WeakReference<() -> Unit>,
+    val onStreamsChanged: WeakReference<() -> Unit>,
+)
+
 private val browserSwInstalled = AtomicBoolean(false)
 
 @Volatile
-private var browserSwAdBlocker: AdBlockerEngine? = null
+private var browserSwHolder: BrowserSwHolder? = null
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -273,8 +283,8 @@ fun BrowserScreen(
 
     DisposableEffect(Unit) {
         onDispose {
+            browserSwHolder = null
             if (incognitoMode) {
-                runCatching { WebStorage.getInstance().deleteAllData() }
                 detector.clear()
                 onStreamsChanged()
             }
@@ -601,7 +611,11 @@ fun BrowserScreen(
                         textAlign = TextAlign.Center,
                     )
                     Text(
-                        text = "Buka situs untuk login atau putar video agar terdeteksi otomatis.",
+                        text = if (incognitoMode) {
+                            "Tanpa riwayat & cache lokal. Cookie login tetap berbagi dengan WebView."
+                        } else {
+                            "Buka situs untuk login atau putar video agar terdeteksi otomatis."
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                         color = DanywhereColors.OnSurfaceMuted,
                         textAlign = TextAlign.Center,
@@ -659,11 +673,24 @@ fun BrowserScreen(
                                 )
                                 val cm = CookieManager.getInstance()
                                 cm.setAcceptCookie(true)
-                                browserSwAdBlocker = adBlocker
+                                val userAgent = settings.userAgentString
+                                browserSwHolder = BrowserSwHolder(
+                                    adBlocker = adBlocker,
+                                    detectorRef = WeakReference(detector),
+                                    currentUrlRef = WeakReference(currentUrlRef),
+                                    userAgent = userAgent,
+                                    onBlocked = WeakReference {
+                                        adBlocker?.let { blocker ->
+                                            post { adBlockedCount = blocker.blockedCount() }
+                                        }
+                                    },
+                                    onStreamsChanged = WeakReference {
+                                        post { onStreamsChanged() }
+                                    },
+                                )
                                 val allowInitial3p = adBlocker?.currentConfig()
                                     ?.shouldAllowThirdPartyCookiesForHost(currentLoadedUrl) ?: true
                                 cm.setAcceptThirdPartyCookies(this, allowInitial3p)
-                                val userAgent = settings.userAgentString
                                 settings.javaScriptEnabled = true
                                 settings.domStorageEnabled = true
                                 settings.mediaPlaybackRequiresUserGesture = false
@@ -687,15 +714,17 @@ fun BrowserScreen(
                                         ServiceWorkerController.getInstance().setServiceWorkerClient(
                                             object : ServiceWorkerClient() {
                                                 override fun shouldInterceptRequest(request: WebResourceRequest?): WebResourceResponse? {
+                                                    val holder = browserSwHolder ?: return super.shouldInterceptRequest(request)
                                                     val reqUrl = request?.url?.toString()
-                                                    val activeBlocker = browserSwAdBlocker
+                                                    val activeBlocker = holder.adBlocker
+                                                    val curUrl = holder.currentUrlRef.get()?.get()
                                                     val accept = request?.requestHeaders?.get("Accept")
                                                         ?: request?.requestHeaders?.get("accept")
                                                     if (reqUrl != null && activeBlocker != null &&
-                                                        activeBlocker.shouldBlockRequest(reqUrl, currentUrlRef.get(), request.isForMainFrame, accept)
+                                                        activeBlocker.shouldBlockRequest(reqUrl, curUrl, request.isForMainFrame, accept)
                                                     ) {
                                                         val payload = activeBlocker.neutralResponseFor(reqUrl, accept)
-                                                        post { adBlockedCount = activeBlocker.blockedCount() }
+                                                        holder.onBlocked.get()?.invoke()
                                                         return WebResourceResponse(
                                                             payload.mimeType,
                                                             payload.encoding,
@@ -705,16 +734,19 @@ fun BrowserScreen(
                                                             ByteArrayInputStream(payload.body),
                                                         )
                                                     }
-                                                    if (reqUrl != null && StreamDetector.isCandidateMediaRequest(reqUrl, request.requestHeaders ?: emptyMap())) {
-                                                        val added = detector.inspect(
+                                                    val activeDetector = holder.detectorRef.get()
+                                                    if (reqUrl != null && activeDetector != null &&
+                                                        StreamDetector.isCandidateMediaRequest(reqUrl, request.requestHeaders ?: emptyMap())
+                                                    ) {
+                                                        val added = activeDetector.inspect(
                                                             url = reqUrl,
                                                             requestHeaders = request.requestHeaders ?: emptyMap(),
-                                                            fallbackUserAgent = userAgent,
-                                                            fallbackReferer = currentUrlRef.get(),
-                                                            cookieHeader = runCatching { cm.getCookie(reqUrl) }.getOrNull(),
+                                                            fallbackUserAgent = holder.userAgent,
+                                                            fallbackReferer = curUrl,
+                                                            cookieHeader = runCatching { CookieManager.getInstance().getCookie(reqUrl) }.getOrNull(),
                                                         )
                                                         if (added != null) {
-                                                            post { onStreamsChanged() }
+                                                            holder.onStreamsChanged.get()?.invoke()
                                                         }
                                                     }
                                                     return super.shouldInterceptRequest(request)

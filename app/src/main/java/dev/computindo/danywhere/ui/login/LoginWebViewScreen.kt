@@ -12,10 +12,8 @@ import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
-import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import android.webkit.WebViewDatabase
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -325,7 +323,13 @@ fun LoginWebViewScreen(
                     )
                     .clickable {
                         runCatching { CookieManager.getInstance().flush() }
-                        val ready = runCatching { CookieExporter.hasSessionCookie(platform) }.getOrDefault(false)
+                        val ready = runCatching {
+                            if (platform == Platform.TIKTOK) {
+                                CookieExporter.hasTikTokEssentialCookies()
+                            } else {
+                                CookieExporter.hasSessionCookie(platform)
+                            }
+                        }.getOrDefault(false)
                         sessionDetected = ready
                         if (ready || platform == Platform.WEB) {
                             onDone()
@@ -387,18 +391,9 @@ fun LoginWebViewScreen(
                             cm.setAcceptCookie(true)
                             cm.setAcceptThirdPartyCookies(this, true)
 
-                            // Clean stale auth WebView state before loading login URL (ArchiveTune pattern)
+                            // Clean only per-platform cookies before loading login URL (preserve other platforms & Browser)
                             stopLoading()
                             clearHistory()
-                            clearFormData()
-                            clearCache(true)
-                            runCatching { WebStorage.getInstance().deleteAllData() }
-                            runCatching {
-                                WebViewDatabase.getInstance(ctx.applicationContext).apply {
-                                    clearFormData()
-                                    clearHttpAuthUsernamePassword()
-                                }
-                            }
                             if (!sessionDetected && platform != Platform.WEB) {
                                 runCatching { CookieExporter.clearCookiesForPlatform(platform) }
                             }
@@ -435,8 +430,8 @@ fun LoginWebViewScreen(
                                         setBackgroundColor(AndroidColor.WHITE)
                                         settings.javaScriptEnabled = true
                                         settings.domStorageEnabled = true
-                                        settings.setSupportMultipleWindows(true)
-                                        settings.javaScriptCanOpenWindowsAutomatically = true
+                                        settings.setSupportMultipleWindows(false)
+                                        settings.javaScriptCanOpenWindowsAutomatically = false
                                         settings.userAgentString = popupUa
                                         val popupCm = CookieManager.getInstance()
                                         popupCm.setAcceptCookie(true)
@@ -466,6 +461,16 @@ fun LoginWebViewScreen(
                                             override fun onPageFinished(popup: WebView?, url: String?) {
                                                 super.onPageFinished(popup, url)
                                                 runCatching { popupCm.flush() }
+                                                refreshSessionFlag(autoExitIfReady = false)
+                                            }
+
+                                            override fun onRenderProcessGone(
+                                                popup: WebView?,
+                                                detail: RenderProcessGoneDetail?,
+                                            ): Boolean {
+                                                val target = popup ?: this@apply
+                                                target.post { closePopupWebView(target, flushAndPoll = true) }
+                                                return true
                                             }
                                         }
                                     }

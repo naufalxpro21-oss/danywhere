@@ -1,5 +1,6 @@
 package dev.computindo.danywhere.download
 
+import dev.computindo.danywhere.download.network.SafeRedirectInterceptor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -64,8 +65,9 @@ object ParallelDownloader {
         }
         OkHttpClient.Builder()
             .dispatcher(dispatcher)
-            .followRedirects(true)
-            .followSslRedirects(true)
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .addInterceptor(SafeRedirectInterceptor())
             .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(45, TimeUnit.SECONDS)
             .build()

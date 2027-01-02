@@ -90,10 +90,10 @@ class CookieExportTest {
     fun normalizesAllTikTokSubdomainsToRootDomainWithoutDuplicates() {
         val entriesByKey = linkedMapOf<String, dev.computindo.danywhere.data.cookies.NetscapeCookieEntry>()
         val samples = listOf(
+            "login.tiktok.com" to "sid_tt=st1; ttwid=t3",
+            "m.tiktok.com" to "sessionid=s2; ttwid=t2",
             "tiktok.com" to "ttwid=t1; msToken=m1",
             "www.tiktok.com" to "sessionid=s1",
-            "m.tiktok.com" to "sessionid=s2; ttwid=t2",
-            "login.tiktok.com" to "sid_tt=st1; ttwid=t3",
         )
         samples.forEach { (domain, header) ->
             CookieExporter.parseCookieHeader(domain, header, expiryEpochSec = 1900000000L).forEach { entry ->
@@ -103,12 +103,14 @@ class CookieExportTest {
         val entries = entriesByKey.values.toList()
         assertTrue(entries.all { it.domain == ".tiktok.com" })
         assertEquals(setOf("ttwid", "msToken", "sessionid", "sid_tt"), entries.map { it.name }.toSet())
-        val formatted = CookieExporter.formatNetscapeFile(entries, CookieExporter.domainsForPlatform(Platform.TIKTOK))
+        val orderedDomains = CookieExporter.domainsForPlatform(Platform.TIKTOK)
+        assertEquals(listOf("login.tiktok.com", "m.tiktok.com", "tiktok.com", "www.tiktok.com"), orderedDomains)
+        val formatted = CookieExporter.formatNetscapeFile(entries, orderedDomains)
         assertFalse(formatted.contains(".m.tiktok.com"))
         assertFalse(formatted.contains(".login.tiktok.com"))
         assertFalse(formatted.contains(".www.tiktok.com"))
-        assertTrue(formatted.contains(".tiktok.com\tTRUE\t/\tTRUE\t1900000000\tttwid\tt3"))
-        assertTrue(formatted.contains(".tiktok.com\tTRUE\t/\tTRUE\t1900000000\tsessionid\ts2"))
+        assertTrue(formatted.contains(".tiktok.com\tTRUE\t/\tTRUE\t1900000000\tttwid\tt1"))
+        assertTrue(formatted.contains(".tiktok.com\tTRUE\t/\tTRUE\t1900000000\tsessionid\ts1"))
     }
 
     @Test

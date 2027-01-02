@@ -13,6 +13,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
 data class MediaMetadata(
@@ -264,8 +265,29 @@ class YtDlpEngine(private val context: Context) {
         val targetDir = File(context.noBackupFilesDir, "youtubedl-android/yt-dlp").apply { mkdirs() }
         val targetFile = File(targetDir, "yt-dlp")
         val tmpFile = File(targetDir, "yt-dlp.tmp")
+        val sumsUrl = "https://github.com/yt-dlp/yt-dlp/releases/download/$tag/SHA2-256SUMS"
         val downloadUrl = "https://github.com/yt-dlp/yt-dlp/releases/download/$tag/yt-dlp"
         return runCatching {
+            val sumsReq = Request.Builder()
+                .url(sumsUrl)
+                .header("User-Agent", "Danywhere")
+                .build()
+            val expectedSha = followClient.newCall(sumsReq).execute().use { resp ->
+                if (!resp.isSuccessful) error("SHA2-256SUMS HTTP ${resp.code}")
+                val text = resp.body?.string().orEmpty()
+                text.lineSequence()
+                    .map { it.trim() }
+                    .firstOrNull { line ->
+                        val parts = line.split(Regex("""\s+"""), limit = 2)
+                        parts.size == 2 && parts[1].trimStart('*') == "yt-dlp"
+                    }
+                    ?.split(Regex("""\s+"""), limit = 2)
+                    ?.firstOrNull()
+                    ?.lowercase()
+                    ?.takeIf { it.length == 64 && it.all { ch -> ch in '0'..'9' || ch in 'a'..'f' } }
+                    ?: error("Checksum yt-dlp tidak ditemukan di SHA2-256SUMS")
+            }
+
             val req = Request.Builder()
                 .url(downloadUrl)
                 .header("User-Agent", "Danywhere")
@@ -279,12 +301,26 @@ class YtDlpEngine(private val context: Context) {
                 tmpFile.delete()
                 error("File update terlalu kecil")
             }
+            val md = MessageDigest.getInstance("SHA-256")
+            tmpFile.inputStream().use { input ->
+                val buf = ByteArray(16 * 1024)
+                while (true) {
+                    val read = input.read(buf)
+                    if (read <= 0) break
+                    md.update(buf, 0, read)
+                }
+            }
+            val actualSha = md.digest().joinToString("") { "%02x".format(it) }
+            if (actualSha != expectedSha) {
+                tmpFile.delete()
+                error("Checksum SHA-256 yt-dlp tidak cocok")
+            }
             if (targetFile.exists()) targetFile.delete()
             if (!tmpFile.renameTo(targetFile)) {
                 tmpFile.copyTo(targetFile, overwrite = true)
                 tmpFile.delete()
             }
-            targetFile.setExecutable(true, false)
+            targetFile.setExecutable(true, true)
             tag
         }.getOrNull()
     }

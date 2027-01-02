@@ -233,4 +233,22 @@ class AdBlockerEngineTest {
         val basicCfg = cfg.copy(defaultMode = AdBlockMode.BASIC)
         assertTrue(basicCfg.shouldAllowThirdPartyCookiesForHost("example.com"))
     }
+
+    @Test
+    fun rejectsUnsafeCssSelectorsAndQuotesCssWithJsonObject() {
+        val rules = """
+            ##.safe-banner
+            ##.bad{color:red}
+            ##.bad-semi;color:red
+            ##.bad</style><script>alert(1)</script>
+            ##.bad\u2028line
+        """.trimIndent().replace("\\u2028", "\u2028")
+        val compiled = FilterRuleParser.parse(rules)
+        assertTrue(compiled.globalCosmeticSelectors.contains(".safe-banner"))
+        assertFalse(compiled.globalCosmeticSelectors.any { it.contains("{") || it.contains(";") || it.contains("</style") || it.contains("\u2028") })
+
+        val engine = AdBlockerEngine(AdBlockConfig(defaultMode = AdBlockMode.OPTIMAL), compiled)
+        val script = engine.documentStartScript()
+        assertTrue(script.contains("var css=\""))
+    }
 }

@@ -4,9 +4,14 @@ import json
 import sqlite3
 import threading
 import time
+from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+
+class JobProcessingError(RuntimeError):
+    """Raised when attempting to delete a job that is currently processing."""
 
 
 @dataclass(frozen=True)
@@ -41,14 +46,15 @@ class JobQueue:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._init_db()
 
-    def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(str(self.db_path), timeout=30.0)
+    def _connect(self, *, immediate: bool = False) -> sqlite3.Connection:
+        isolation = None if immediate else ""
+        conn = sqlite3.connect(str(self.db_path), timeout=30.0, isolation_level=isolation)
         conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode=WAL")
         return conn
 
     def _init_db(self) -> None:
-        with self._lock, self._connect() as conn:
+        with self._lock, closing(self._connect()) as conn:
+            conn.execute("PRAGMA journal_mode=WAL")
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS jobs (
@@ -86,7 +92,7 @@ class JobQueue:
 
     def enqueue(self, job_id: str, audio_path: str, now: float | None = None) -> JobRecord:
         ts = time.time() if now is None else now
-        with self._lock, self._connect() as conn:
+        with self._lock, closing(self._connect()) as conn:
             conn.execute(
                 """
                 INSERT INTO jobs (job_id, status, progress, segments_json, audio_path, created_at, updated_at)
@@ -99,24 +105,41 @@ class JobQueue:
             return self._row_to_record(row)
 
     def get(self, job_id: str) -> JobRecord | None:
-        with self._lock, self._connect() as conn:
+        with self._lock, closing(self._connect()) as conn:
             row = conn.execute("SELECT * FROM jobs WHERE job_id = ?", (job_id,)).fetchone()
             return self._row_to_record(row) if row else None
 
+    def active_audio_paths(self) -> set[str]:
+        with self._lock, closing(self._connect()) as conn:
+            rows = conn.execute(
+                "SELECT audio_path FROM jobs WHERE audio_path IS NOT NULL AND audio_path != ''"
+            ).fetchall()
+            return {str(Path(r["audio_path"]).resolve()) for r in rows}
+
     def delete(self, job_id: str) -> JobRecord | None:
-        with self._lock, self._connect() as conn:
-            row = conn.execute("SELECT * FROM jobs WHERE job_id = ?", (job_id,)).fetchone()
-            if not row:
-                return None
-            record = self._row_to_record(row)
-            conn.execute("DELETE FROM jobs WHERE job_id = ?", (job_id,))
-            conn.commit()
-            return record
+        with self._lock, closing(self._connect(immediate=True)) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                row = conn.execute("SELECT * FROM jobs WHERE job_id = ?", (job_id,)).fetchone()
+                if not row:
+                    conn.execute("ROLLBACK")
+                    return None
+                if row["status"] == "processing":
+                    conn.execute("ROLLBACK")
+                    raise JobProcessingError(f"Job {job_id} is currently processing")
+                record = self._row_to_record(row)
+                conn.execute("DELETE FROM jobs WHERE job_id = ?", (job_id,))
+                conn.execute("COMMIT")
+                return record
+            except Exception:
+                if conn.in_transaction:
+                    conn.execute("ROLLBACK")
+                raise
 
     def requeue_stale_processing(self, now: float | None = None) -> int:
         """Reset any job left in 'processing' after server crash/restart back to 'queued'."""
         ts = time.time() if now is None else now
-        with self._lock, self._connect() as conn:
+        with self._lock, closing(self._connect()) as conn:
             cur = conn.execute(
                 """
                 UPDATE jobs
@@ -131,35 +154,43 @@ class JobQueue:
     def claim_next(self, now: float | None = None) -> JobRecord | None:
         """Atomically claim the oldest queued job if no job is currently processing."""
         ts = time.time() if now is None else now
-        with self._lock, self._connect() as conn:
-            active = conn.execute(
-                "SELECT 1 FROM jobs WHERE status = 'processing' LIMIT 1"
-            ).fetchone()
-            if active:
-                return None
-            row = conn.execute(
-                "SELECT * FROM jobs WHERE status = 'queued' ORDER BY created_at ASC LIMIT 1"
-            ).fetchone()
-            if not row:
-                return None
-            conn.execute(
-                """
-                UPDATE jobs
-                SET status = 'processing', progress = 5, updated_at = ?
-                WHERE job_id = ?
-                """,
-                (ts, row["job_id"]),
-            )
-            conn.commit()
-            updated = conn.execute(
-                "SELECT * FROM jobs WHERE job_id = ?", (row["job_id"],)
-            ).fetchone()
-            return self._row_to_record(updated)
+        with self._lock, closing(self._connect(immediate=True)) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                active = conn.execute(
+                    "SELECT 1 FROM jobs WHERE status = 'processing' LIMIT 1"
+                ).fetchone()
+                if active:
+                    conn.execute("ROLLBACK")
+                    return None
+                row = conn.execute(
+                    "SELECT * FROM jobs WHERE status = 'queued' ORDER BY created_at ASC LIMIT 1"
+                ).fetchone()
+                if not row:
+                    conn.execute("ROLLBACK")
+                    return None
+                conn.execute(
+                    """
+                    UPDATE jobs
+                    SET status = 'processing', progress = 5, updated_at = ?
+                    WHERE job_id = ?
+                    """,
+                    (ts, row["job_id"]),
+                )
+                updated = conn.execute(
+                    "SELECT * FROM jobs WHERE job_id = ?", (row["job_id"],)
+                ).fetchone()
+                conn.execute("COMMIT")
+                return self._row_to_record(updated)
+            except Exception:
+                if conn.in_transaction:
+                    conn.execute("ROLLBACK")
+                raise
 
     def update_progress(self, job_id: str, progress: int, now: float | None = None) -> None:
         ts = time.time() if now is None else now
         clamped = max(0, min(100, int(progress)))
-        with self._lock, self._connect() as conn:
+        with self._lock, closing(self._connect()) as conn:
             conn.execute(
                 "UPDATE jobs SET progress = ?, updated_at = ? WHERE job_id = ?",
                 (clamped, ts, job_id),
@@ -167,7 +198,7 @@ class JobQueue:
             conn.commit()
 
     def clear_audio_path(self, job_id: str) -> None:
-        with self._lock, self._connect() as conn:
+        with self._lock, closing(self._connect()) as conn:
             conn.execute(
                 "UPDATE jobs SET audio_path = NULL WHERE job_id = ?",
                 (job_id,),
@@ -182,7 +213,7 @@ class JobQueue:
         now: float | None = None,
     ) -> None:
         ts = time.time() if now is None else now
-        with self._lock, self._connect() as conn:
+        with self._lock, closing(self._connect()) as conn:
             conn.execute(
                 """
                 UPDATE jobs
@@ -191,7 +222,6 @@ class JobQueue:
                     language = ?,
                     segments_json = ?,
                     error = NULL,
-                    audio_path = NULL,
                     updated_at = ?,
                     finished_at = ?
                 WHERE job_id = ?
@@ -202,13 +232,12 @@ class JobQueue:
 
     def mark_error(self, job_id: str, error: str, now: float | None = None) -> None:
         ts = time.time() if now is None else now
-        with self._lock, self._connect() as conn:
+        with self._lock, closing(self._connect()) as conn:
             conn.execute(
                 """
                 UPDATE jobs
                 SET status = 'error',
                     error = ?,
-                    audio_path = NULL,
                     updated_at = ?,
                     finished_at = ?
                 WHERE job_id = ?
@@ -221,7 +250,7 @@ class JobQueue:
         """Delete finished ('done' or 'error') jobs older than retention_seconds."""
         ts = time.time() if now is None else now
         cutoff = ts - retention_seconds
-        with self._lock, self._connect() as conn:
+        with self._lock, closing(self._connect()) as conn:
             rows = conn.execute(
                 """
                 SELECT job_id FROM jobs

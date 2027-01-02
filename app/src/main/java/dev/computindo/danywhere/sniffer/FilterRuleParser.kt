@@ -228,6 +228,12 @@ object FilterRuleParser {
         ":watch-attr(",
         "+js(",
         "##^",
+        "{",
+        "}",
+        ";",
+        "</style",
+        "\u2028",
+        "\u2029",
     )
 
     class Builder {

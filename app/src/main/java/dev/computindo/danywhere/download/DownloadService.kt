@@ -20,6 +20,7 @@ import dev.computindo.danywhere.sniffer.StreamDownloader
 import org.json.JSONObject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -27,11 +28,11 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 
 class DownloadService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private var activeJobId: String? = null
-    private var activeRunner: Job? = null
+    private val activeJobs = ConcurrentHashMap<String, Job>()
 
     private val app: DanywhereApp
         get() = application as DanywhereApp
@@ -44,12 +45,15 @@ class DownloadService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_CANCEL -> {
-                val jobId = intent.getStringExtra(EXTRA_JOB_ID) ?: activeJobId
-                if (jobId != null) {
+                val requestedId = intent.getStringExtra(EXTRA_JOB_ID)
+                val targetIds = if (!requestedId.isNullOrBlank()) {
+                    listOf(requestedId)
+                } else {
+                    activeJobs.keys.toList()
+                }
+                for (jobId in targetIds) {
                     app.ytDlpEngine.cancel(jobId)
-                    if (jobId == activeJobId) {
-                        activeRunner?.cancel()
-                    }
+                    activeJobs.remove(jobId)?.cancel()
                     serviceScope.launch {
                         app.repository.updateDownloadProgress(
                             id = jobId,
@@ -60,7 +64,7 @@ class DownloadService : Service() {
                         )
                     }
                 }
-                if (activeRunner == null || activeRunner?.isActive == false) {
+                if (activeJobs.isEmpty()) {
                     stopForeground(STOP_FOREGROUND_REMOVE)
                     stopSelf()
                 }
@@ -77,7 +81,7 @@ class DownloadService : Service() {
                 val targetFolder = intent.getStringExtra(EXTRA_TARGET_FOLDER)
                 val targetTreeUri = intent.getStringExtra(EXTRA_TARGET_TREE_URI)
 
-                startForegroundCompat(buildProgressNotification(jobId, fileName, 0))
+                startForegroundCompat(notifIdFor(jobId), buildProgressNotification(jobId, fileName, 0))
                 runStreamDownload(jobId, streamUrl, headersJson, isHls, fileName, targetFolder, targetTreeUri)
             }
             ACTION_START -> {
@@ -92,7 +96,7 @@ class DownloadService : Service() {
                 val targetFolder = intent.getStringExtra(EXTRA_TARGET_FOLDER)
                 val targetTreeUri = intent.getStringExtra(EXTRA_TARGET_TREE_URI)
 
-                startForegroundCompat(buildProgressNotification(jobId, "Menyiapkan download...", 0))
+                startForegroundCompat(notifIdFor(jobId), buildProgressNotification(jobId, "Menyiapkan download...", 0))
                 runDownload(
                     jobId = jobId,
                     option = DownloadFormatOption(
@@ -122,8 +126,8 @@ class DownloadService : Service() {
         targetFolder: String?,
         targetTreeUri: String?,
     ) {
-        activeJobId = jobId
-        activeRunner = serviceScope.launch {
+        val notifId = notifIdFor(jobId)
+        val runner = serviceScope.launch(start = CoroutineStart.LAZY) {
             val tempDir = File(cacheDir, "stream_work")
             var tempFile: File? = null
             try {
@@ -154,7 +158,7 @@ class DownloadService : Service() {
                     isHls = isHls,
                     outputFile = outTemp,
                     onProgress = { pct ->
-                        notify(buildProgressNotification(jobId, safeName, pct))
+                        notify(notifId, buildProgressNotification(jobId, safeName, pct))
                         serviceScope.launch {
                             app.repository.updateDownloadProgress(
                                 id = jobId,
@@ -189,7 +193,7 @@ class DownloadService : Service() {
                     updatedAtMs = System.currentTimeMillis(),
                 )
                 app.repository.saveDownloadJob(completed)
-                notify(buildDoneNotification(jobId, safeName, savedUri, "video/mp4"))
+                notify(notifId, buildDoneNotification(jobId, safeName, savedUri, "video/mp4"))
             } catch (_: CancellationException) {
                 app.repository.updateDownloadProgress(
                     id = jobId,
@@ -207,14 +211,19 @@ class DownloadService : Service() {
                     downloadedBytes = 0L,
                     errorMessage = msg,
                 )
-                notify(buildFailedNotification(jobId, msg))
+                notify(notifId, buildFailedNotification(jobId, msg))
             } finally {
                 tempFile?.delete()
-                activeJobId = null
-                stopForeground(STOP_FOREGROUND_DETACH)
-                stopSelf()
+                activeJobs.remove(jobId)
+                if (activeJobs.isEmpty()) {
+                    stopForeground(STOP_FOREGROUND_DETACH)
+                    stopSelf()
+                }
             }
         }
+        activeJobs[jobId]?.cancel()
+        activeJobs[jobId] = runner
+        runner.start()
     }
 
     private fun runDownload(
@@ -224,8 +233,8 @@ class DownloadService : Service() {
         targetFolder: String? = null,
         targetTreeUri: String? = null,
     ) {
-        activeJobId = jobId
-        activeRunner = serviceScope.launch {
+        val notifId = notifIdFor(jobId)
+        val runner = serviceScope.launch(start = CoroutineStart.LAZY) {
             val tempDir = File(cacheDir, "ytdlp_work")
             var tempFile: File? = null
             try {
@@ -262,7 +271,7 @@ class DownloadService : Service() {
                             val monotonicPct = pct.coerceIn(0, 100).coerceAtLeast(lastProgress)
                             if (monotonicPct == lastProgress && lastProgress > 2) return@downloadToTempFile
                             lastProgress = monotonicPct
-                            notify(buildProgressNotification(jobId, title, monotonicPct))
+                            notify(notifId, buildProgressNotification(jobId, title, monotonicPct))
                             serviceScope.launch {
                                 app.repository.updateDownloadProgress(
                                     id = jobId,
@@ -296,7 +305,7 @@ class DownloadService : Service() {
                     updatedAtMs = System.currentTimeMillis(),
                 )
                 app.repository.saveDownloadJob(completed)
-                notify(buildDoneNotification(jobId, title, savedUri, option.mimeType))
+                notify(notifId, buildDoneNotification(jobId, title, savedUri, option.mimeType))
             } catch (_: CancellationException) {
                 app.repository.updateDownloadProgress(
                     id = jobId,
@@ -314,20 +323,26 @@ class DownloadService : Service() {
                     downloadedBytes = 0L,
                     errorMessage = msg,
                 )
-                notify(buildFailedNotification(jobId, msg))
+                notify(notifId, buildFailedNotification(jobId, msg))
             } finally {
                 tempFile?.delete()
-                activeJobId = null
-                stopForeground(STOP_FOREGROUND_DETACH)
-                stopSelf()
+                activeJobs.remove(jobId)
+                if (activeJobs.isEmpty()) {
+                    stopForeground(STOP_FOREGROUND_DETACH)
+                    stopSelf()
+                }
             }
         }
+        activeJobs[jobId]?.cancel()
+        activeJobs[jobId] = runner
+        runner.start()
     }
 
     override fun onTimeout(startId: Int, fgsType: Int) {
-        val jobId = activeJobId
-        if (jobId != null) {
+        val jobIds = activeJobs.keys.toList()
+        for (jobId in jobIds) {
             app.ytDlpEngine.cancel(jobId)
+            activeJobs.remove(jobId)?.cancel()
             serviceScope.launch {
                 val current = app.repository.getDownloadJob(jobId)
                 if (current != null && current.status == JobStatus.RUNNING) {
@@ -351,15 +366,15 @@ class DownloadService : Service() {
         super.onDestroy()
     }
 
-    private fun startForegroundCompat(notification: android.app.Notification) {
+    private fun startForegroundCompat(notifId: Int, notification: android.app.Notification) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(
-                NOTIF_ID_PROGRESS,
+                notifId,
                 notification,
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
             )
         } else {
-            startForeground(NOTIF_ID_PROGRESS, notification)
+            startForeground(notifId, notification)
         }
     }
 
@@ -375,10 +390,13 @@ class DownloadService : Service() {
         mgr.createNotificationChannel(channel)
     }
 
-    private fun notify(notification: android.app.Notification) {
+    private fun notify(notifId: Int, notification: android.app.Notification) {
         val mgr = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        mgr.notify(NOTIF_ID_PROGRESS, notification)
+        mgr.notify(notifId, notification)
     }
+
+    private fun notifIdFor(jobId: String): Int =
+        10_000 + (jobId.hashCode() and 0x0FFF_FFFF)
 
     private fun buildProgressNotification(
         jobId: String,

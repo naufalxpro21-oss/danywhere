@@ -1421,7 +1421,8 @@ private fun DanywhereRoot(
                 onBack = { showAdBlockSettings = false },
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(DanywhereColors.Background),
+                    .background(DanywhereColors.Background)
+                    .statusBarsPadding(),
             )
         }
 

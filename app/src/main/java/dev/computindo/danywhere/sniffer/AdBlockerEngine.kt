@@ -347,11 +347,7 @@ class AdBlockerEngine(
         }
         val cssBody = allSelectors.joinToString(",") +
             "{display:none!important;visibility:hidden!important;height:0!important;max-height:0!important;pointer-events:none!important;}"
-        val escapedCss = cssBody
-            .replace("\\", "\\\\")
-            .replace("'", "\\'")
-            .replace("\n", "")
-            .replace("\r", "")
+        val quotedCss = JSONObject.quote(cssBody)
         return """
             (function(){
               var id='danywhere-adblock-domain-css';
@@ -364,7 +360,7 @@ class AdBlockerEngine(
                   s.id=id;
                   target.appendChild(s);
                 }
-                var css='$escapedCss';
+                var css=$quotedCss;
                 if(s.textContent!==css)s.textContent=css;
               }
               apply();
@@ -418,11 +414,7 @@ class AdBlockerEngine(
         } else {
             ""
         }
-        val escapedCss = cosmeticCss
-            .replace("\\", "\\\\")
-            .replace("'", "\\'")
-            .replace("\n", "")
-            .replace("\r", "")
+        val quotedCss = JSONObject.quote(cosmeticCss)
 
         return """
             (function(){
@@ -457,7 +449,7 @@ class AdBlockerEngine(
                   s.id=id;
                   target.appendChild(s);
                 }
-                var css='$escapedCss';
+                var css=$quotedCss;
                 if(s.textContent!==css)s.textContent=css;
               }
               function neutralizeOverlays(){

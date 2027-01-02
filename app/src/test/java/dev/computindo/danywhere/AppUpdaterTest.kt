@@ -90,5 +90,35 @@ class AppUpdaterTest {
             "https://github.com/naufalxpro21-oss/danywhere/releases/download/v0.1.7/app-release.apk",
             info.apkAsset.downloadUrl,
         )
+
+        val wrongTagHtml = """
+            <ul>
+              <li><a href="/naufalxpro21-oss/danywhere/releases/download/v0.0.1/app-release.apk">app-release.apk</a></li>
+            </ul>
+        """.trimIndent()
+        assertNull(AppUpdater.parseExpandedAssetsHtml("v0.1.7", wrongTagHtml))
+    }
+
+    @Test
+    fun parsesSha256DigestFromGithubReleaseJson() {
+        val digestHex = "a".repeat(64)
+        val json = """
+            {
+              "tag_name": "v0.1.13",
+              "html_url": "https://github.com/naufalxpro21-oss/danywhere/releases/tag/v0.1.13",
+              "body": "Notes",
+              "assets": [
+                {
+                  "name": "app-release.apk",
+                  "browser_download_url": "https://github.com/naufalxpro21-oss/danywhere/releases/download/v0.1.13/app-release.apk",
+                  "size": 12345,
+                  "digest": "sha256:$digestHex"
+                }
+              ]
+            }
+        """.trimIndent()
+        val info = AppUpdater.parseLatestRelease(json)
+        assertNotNull(info)
+        assertEquals(digestHex, info!!.apkAsset.sha256)
     }
 }

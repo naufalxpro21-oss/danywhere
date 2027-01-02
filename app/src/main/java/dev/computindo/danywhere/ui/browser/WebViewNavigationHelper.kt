@@ -32,6 +32,11 @@ object WebViewNavigationHelper {
         RegexOption.IGNORE_CASE,
     )
 
+    fun isHttpOrHttps(rawUrl: String?): Boolean {
+        val url = rawUrl?.trim().orEmpty()
+        return url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true)
+    }
+
     fun classifyNavigation(rawUrl: String?): NavigationAction {
         val url = rawUrl?.trim().orEmpty()
         if (url.isEmpty()) return NavigationAction.Block
@@ -58,7 +63,11 @@ object WebViewNavigationHelper {
             return NavigationAction.Block
         }
 
-        if (lower.startsWith("data:") || lower.startsWith("blob:") || lower.startsWith("javascript:")) {
+        if (lower.startsWith("data:") || lower.startsWith("javascript:")) {
+            return NavigationAction.Block
+        }
+
+        if (lower.startsWith("blob:")) {
             return NavigationAction.Allow
         }
 

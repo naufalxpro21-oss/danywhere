@@ -20,6 +20,7 @@ import dev.computindo.danywhere.download.FormatSelector
 import dev.computindo.danywhere.download.LinkParser
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -28,11 +29,11 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 
 class TranscriptionService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private var activeId: String? = null
-    private var activeRunner: Job? = null
+    private val activeJobs = ConcurrentHashMap<String, Job>()
 
     private val app: DanywhereApp
         get() = application as DanywhereApp
@@ -45,9 +46,14 @@ class TranscriptionService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_CANCEL -> {
-                val id = intent.getStringExtra(EXTRA_TRANSCRIPT_ID) ?: activeId
-                if (id != null) {
-                    if (id == activeId) activeRunner?.cancel()
+                val requestedId = intent.getStringExtra(EXTRA_TRANSCRIPT_ID)
+                val targetIds = if (!requestedId.isNullOrBlank()) {
+                    listOf(requestedId)
+                } else {
+                    activeJobs.keys.toList()
+                }
+                for (id in targetIds) {
+                    activeJobs.remove(id)?.cancel()
                     serviceScope.launch {
                         val existing = app.repository.getTranscript(id)
                         if (existing != null) {
@@ -68,7 +74,7 @@ class TranscriptionService : Service() {
                         }
                     }
                 }
-                if (activeRunner == null || activeRunner?.isActive == false) {
+                if (activeJobs.isEmpty()) {
                     stopForeground(STOP_FOREGROUND_REMOVE)
                     stopSelf()
                 }
@@ -81,7 +87,7 @@ class TranscriptionService : Service() {
                 val sourceUriString = intent.getStringExtra(EXTRA_SOURCE_URI)
                 val title = intent.getStringExtra(EXTRA_TITLE) ?: "Transkrip"
 
-                startForegroundCompat(buildProgressNotification(id, title, "Menyiapkan audio...", 5))
+                startForegroundCompat(notifIdFor(id), buildProgressNotification(id, title, "Menyiapkan audio...", 5))
                 runTranscription(id, title, sourceUrl, sourceUriString)
             }
         }
@@ -94,8 +100,8 @@ class TranscriptionService : Service() {
         sourceUrl: String?,
         sourceUriString: String?,
     ) {
-        activeId = id
-        activeRunner = serviceScope.launch {
+        val notifId = notifIdFor(id)
+        val runner = serviceScope.launch(start = CoroutineStart.LAZY) {
             val workDir = File(cacheDir, "transcribe_work")
             var sourceFile: File? = null
             var opusFile: File? = null
@@ -121,7 +127,7 @@ class TranscriptionService : Service() {
                 if (serverJobId.isNullOrBlank()) {
                     // Step 1: Ambil audio
                     updateState(id, JobStatus.RUNNING, 10, null, null)
-                    notify(buildProgressNotification(id, title, "Mengambil & mengompres audio...", 15))
+                    notify(notifId, buildProgressNotification(id, title, "Mengambil & mengompres audio...", 15))
                     app.ytDlpEngine.ensureInitialized()
 
                     sourceFile = when {
@@ -153,7 +159,7 @@ class TranscriptionService : Service() {
                                     cookieFile = cookieFile,
                                     onProgress = { pct, _ ->
                                         val mapped = (5 + (pct * 0.25f)).toInt().coerceIn(5, 30)
-                                        notify(buildProgressNotification(id, title, "Mengambil audio... $pct%", mapped))
+                                        notify(notifId, buildProgressNotification(id, title, "Mengambil audio... $pct%", mapped))
                                     },
                                 )
                             }
@@ -167,7 +173,7 @@ class TranscriptionService : Service() {
 
                     // Step 2: Upload
                     updateState(id, JobStatus.RUNNING, 35, null, null)
-                    notify(buildProgressNotification(id, title, "Mengunggah audio ke server...", 35))
+                    notify(notifId, buildProgressNotification(id, title, "Mengunggah audio ke server...", 35))
                     serverJobId = app.transcriptionClient.uploadJob(baseUrl, apiKey, opusFile)
                     opusFile.delete()
                     opusFile = null
@@ -194,7 +200,7 @@ class TranscriptionService : Service() {
                                     updatedAtMs = System.currentTimeMillis(),
                                 ),
                             )
-                            notify(buildDoneNotification(id, title))
+                            notify(notifId, buildDoneNotification(id, title))
                             break
                         }
                         "error", "failed" -> {
@@ -202,12 +208,12 @@ class TranscriptionService : Service() {
                         }
                         "queued" -> {
                             updateState(id, JobStatus.QUEUED, 50, serverJobId, null)
-                            notify(buildProgressNotification(id, title, "Menunggu antrean server...", 50))
+                            notify(notifId, buildProgressNotification(id, title, "Menunggu antrean server...", 50))
                         }
                         else -> {
                             val pct = (55 + (remote.progress * 0.44f)).toInt().coerceIn(55, 99)
                             updateState(id, JobStatus.RUNNING, pct, serverJobId, null)
-                            notify(buildProgressNotification(id, title, "Mentranskrip... ${remote.progress}%", pct))
+                            notify(notifId, buildProgressNotification(id, title, "Mentranskrip... ${remote.progress}%", pct))
                         }
                     }
                     attempts += 1
@@ -219,15 +225,20 @@ class TranscriptionService : Service() {
             } catch (t: Throwable) {
                 val msg = (t.message ?: "Gagal transkrip").take(220)
                 updateState(id, JobStatus.FAILED, 0, null, msg)
-                notify(buildFailedNotification(id, msg))
+                notify(notifId, buildFailedNotification(id, msg))
             } finally {
                 sourceFile?.delete()
                 opusFile?.delete()
-                activeId = null
-                stopForeground(STOP_FOREGROUND_DETACH)
-                stopSelf()
+                activeJobs.remove(id)
+                if (activeJobs.isEmpty()) {
+                    stopForeground(STOP_FOREGROUND_DETACH)
+                    stopSelf()
+                }
             }
         }
+        activeJobs[id]?.cancel()
+        activeJobs[id] = runner
+        runner.start()
     }
 
     private suspend fun updateState(
@@ -250,8 +261,9 @@ class TranscriptionService : Service() {
     }
 
     override fun onTimeout(startId: Int, fgsType: Int) {
-        val id = activeId
-        if (id != null) {
+        val ids = activeJobs.keys.toList()
+        for (id in ids) {
+            activeJobs.remove(id)?.cancel()
             serviceScope.launch {
                 val current = app.repository.getTranscript(id)
                 if (current != null && (current.status == JobStatus.RUNNING || current.status == JobStatus.QUEUED)) {
@@ -275,15 +287,15 @@ class TranscriptionService : Service() {
         super.onDestroy()
     }
 
-    private fun startForegroundCompat(notification: android.app.Notification) {
+    private fun startForegroundCompat(notifId: Int, notification: android.app.Notification) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(
-                NOTIF_ID_PROGRESS,
+                notifId,
                 notification,
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
             )
         } else {
-            startForeground(NOTIF_ID_PROGRESS, notification)
+            startForeground(notifId, notification)
         }
     }
 
@@ -299,10 +311,13 @@ class TranscriptionService : Service() {
         mgr.createNotificationChannel(channel)
     }
 
-    private fun notify(notification: android.app.Notification) {
+    private fun notify(notifId: Int, notification: android.app.Notification) {
         val mgr = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        mgr.notify(NOTIF_ID_PROGRESS, notification)
+        mgr.notify(notifId, notification)
     }
+
+    private fun notifIdFor(id: String): Int =
+        20_000 + (id.hashCode() and 0x0FFF_FFFF)
 
     private fun buildProgressNotification(
         id: String,

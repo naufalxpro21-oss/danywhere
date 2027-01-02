@@ -2,6 +2,7 @@ package dev.computindo.danywhere.update
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -14,12 +15,14 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
 import java.io.File
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
 data class ReleaseAsset(
     val name: String,
     val downloadUrl: String,
     val sizeBytes: Long,
+    val sha256: String? = null,
 )
 
 data class AppReleaseInfo(
@@ -72,6 +75,7 @@ object AppUpdater {
     }
 
     fun parseExpandedAssetsHtml(tag: String, html: String): AppReleaseInfo? {
+        val expectedPrefix = "/naufalxpro21-oss/danywhere/releases/download/$tag/"
         val apkAssets = APK_HREF_REGEX.findAll(html)
             .map { m ->
                 val path = m.groupValues[1]
@@ -82,6 +86,7 @@ object AppUpdater {
                     sizeBytes = 0L,
                 )
             }
+            .filter { it.downloadUrl.startsWith("https://github.com$expectedPrefix") }
             .distinctBy { it.downloadUrl }
             .toList()
         val chosen = apkAssets.firstOrNull {
@@ -127,8 +132,12 @@ object AppUpdater {
             val name = asset.optString("name").orEmpty()
             val url = asset.optString("browser_download_url").orEmpty()
             val size = asset.optLong("size", 0L)
+            val rawDigest = asset.optString("digest").trim()
+            val sha256 = rawDigest.removePrefix("sha256:").takeIf {
+                rawDigest.startsWith("sha256:", ignoreCase = true) && it.length == 64
+            }?.lowercase()
             if (name.endsWith(".apk", ignoreCase = true) && url.startsWith("https://")) {
-                apkAssets.add(ReleaseAsset(name = name, downloadUrl = url, sizeBytes = size))
+                apkAssets.add(ReleaseAsset(name = name, downloadUrl = url, sizeBytes = size, sha256 = sha256))
             }
         }
         val chosen = apkAssets.firstOrNull {
@@ -275,8 +284,52 @@ object AppUpdater {
             outFile.delete()
             error("Ukuran APK tidak sesuai (${outFile.length()} / ${release.apkAsset.sizeBytes}).")
         }
+        val expectedSha = release.apkAsset.sha256
+        if (!expectedSha.isNullOrBlank() && !verifyFileSha256(outFile, expectedSha)) {
+            outFile.delete()
+            error("Checksum SHA-256 APK tidak cocok.")
+        }
+        if (!verifyApkSignature(context, outFile)) {
+            outFile.delete()
+            error("Tanda tangan APK tidak cocok dengan aplikasi terpasang.")
+        }
         outFile
     }
+
+    fun computeSha256Hex(file: File): String {
+        val md = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buf = ByteArray(16 * 1024)
+            while (true) {
+                val read = input.read(buf)
+                if (read <= 0) break
+                md.update(buf, 0, read)
+            }
+        }
+        return md.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    fun verifyFileSha256(file: File, expectedHex: String): Boolean {
+        if (!file.exists()) return false
+        val actual = runCatching { computeSha256Hex(file) }.getOrNull() ?: return false
+        return actual.equals(expectedHex.trim(), ignoreCase = true)
+    }
+
+    fun verifyApkSignature(context: Context, apkFile: File): Boolean = runCatching {
+        val pm = context.packageManager
+        val flags = PackageManager.GET_SIGNING_CERTIFICATES
+        val installedInfo = pm.getPackageInfo(context.packageName, flags)
+        val archiveInfo = pm.getPackageArchiveInfo(apkFile.absolutePath, flags) ?: return@runCatching false
+        val installedSigners = installedInfo.signingInfo?.apkContentsSigners.orEmpty()
+        val archiveSigners = archiveInfo.signingInfo?.apkContentsSigners.orEmpty()
+        if (installedSigners.isEmpty() || archiveSigners.isEmpty()) return@runCatching false
+        val installedDigests = installedSigners.map { certSha256(it.toByteArray()) }.toSet()
+        val archiveDigests = archiveSigners.map { certSha256(it.toByteArray()) }.toSet()
+        installedDigests == archiveDigests
+    }.getOrDefault(false)
+
+    private fun certSha256(bytes: ByteArray): String =
+        MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 
     fun canRequestPackageInstalls(context: Context): Boolean =
         Build.VERSION.SDK_INT < Build.VERSION_CODES.O || context.packageManager.canRequestPackageInstalls()
@@ -292,6 +345,9 @@ object AppUpdater {
     }
 
     fun launchApkInstaller(context: Context, apkFile: File) {
+        if (!verifyApkSignature(context, apkFile)) {
+            error("Tanda tangan APK tidak cocok dengan aplikasi terpasang.")
+        }
         val uri = FileProvider.getUriForFile(
             context,
             "${context.packageName}.fileprovider",

@@ -3,6 +3,7 @@ package dev.computindo.danywhere.download.platform
 import dev.computindo.danywhere.download.DownloadFormatOption
 import dev.computindo.danywhere.download.MediaMetadata
 import dev.computindo.danywhere.download.Platform
+import dev.computindo.danywhere.download.network.SafeRedirectInterceptor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -21,7 +22,9 @@ interface PlatformExtractor {
  */
 class ThreadsExtractor(
     private val client: OkHttpClient = OkHttpClient.Builder()
-        .followRedirects(true)
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .addInterceptor(SafeRedirectInterceptor())
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
         .build(),

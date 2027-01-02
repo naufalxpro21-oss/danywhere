@@ -30,14 +30,28 @@ def read_mem_available_mb(meminfo_path: Path = Path("/proc/meminfo")) -> int | N
     return None
 
 
-def decode_audio_ffmpeg(audio_path: Path, ffmpeg_bin: str = "ffmpeg") -> np.ndarray:
+DEFAULT_FFMPEG_TIMEOUT_SECONDS = 120.0
+DEFAULT_MAX_PCM_BYTES = 256 * 1024 * 1024  # ~68 min of 16kHz mono float32
+DEFAULT_ORPHAN_MAX_AGE_SECONDS = 3600.0
+
+
+def decode_audio_ffmpeg(
+    audio_path: Path,
+    ffmpeg_bin: str = "ffmpeg",
+    *,
+    timeout_seconds: float = DEFAULT_FFMPEG_TIMEOUT_SECONDS,
+    max_pcm_bytes: int = DEFAULT_MAX_PCM_BYTES,
+) -> np.ndarray:
     """Decode input audio to 16 kHz mono PCM float32 via ffmpeg subprocess.
 
     Avoids PyAV 19 incompatibility with faster-whisper 1.2.1.
+    Enforces protocol allowlist, timeout, and maximum output byte size.
     """
     cmd = [
         ffmpeg_bin,
         "-nostdin",
+        "-protocol_whitelist",
+        "file",
         "-i",
         str(audio_path),
         "-f",
@@ -48,13 +62,86 @@ def decode_audio_ffmpeg(audio_path: Path, ffmpeg_bin: str = "ffmpeg") -> np.ndar
         "16000",
         "-",
     ]
-    proc = subprocess.run(cmd, capture_output=True, check=False)
-    if proc.returncode != 0:
-        err_tail = proc.stderr.decode("utf-8", errors="replace")[-400:]
-        raise RuntimeError(f"ffmpeg decode failed (rc={proc.returncode}): {err_tail}")
-    if not proc.stdout:
+    proc = subprocess.Popen(
+        cmd,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    stderr_chunks: list[bytes] = []
+    stderr_total = 0
+
+    def _drain_stderr() -> None:
+        nonlocal stderr_total
+        assert proc.stderr is not None
+        while True:
+            chunk = proc.stderr.read(4096)
+            if not chunk:
+                break
+            if stderr_total < 8192:
+                stderr_chunks.append(chunk)
+                stderr_total += len(chunk)
+
+    stderr_thread = threading.Thread(target=_drain_stderr, daemon=True)
+    stderr_thread.start()
+
+    pcm_buf = bytearray()
+    timed_out = False
+    deadline = time.monotonic() + timeout_seconds
+
+    def _watchdog() -> None:
+        nonlocal timed_out
+        while proc.poll() is None:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                timed_out = True
+                try:
+                    proc.kill()
+                except OSError:
+                    pass
+                return
+            time.sleep(min(0.2, remaining))
+
+    watchdog = threading.Thread(target=_watchdog, daemon=True)
+    watchdog.start()
+
+    try:
+        assert proc.stdout is not None
+        while True:
+            chunk = proc.stdout.read(65536)
+            if not chunk:
+                break
+            if len(pcm_buf) + len(chunk) > max_pcm_bytes:
+                proc.kill()
+                raise RuntimeError("Decoded audio exceeded maximum allowed RAM limit")
+            pcm_buf.extend(chunk)
+        rc = proc.wait(timeout=max(1.0, deadline - time.monotonic()))
+    except subprocess.TimeoutExpired:
+        timed_out = True
+        proc.kill()
+        proc.wait()
+        raise RuntimeError(f"ffmpeg decode timed out after {timeout_seconds}s")
+    finally:
+        if proc.poll() is None:
+            try:
+                proc.kill()
+                proc.wait(timeout=2.0)
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+        if proc.stdout is not None:
+            proc.stdout.close()
+        stderr_thread.join(timeout=2.0)
+        if proc.stderr is not None:
+            proc.stderr.close()
+
+    if timed_out:
+        raise RuntimeError(f"ffmpeg decode timed out after {timeout_seconds}s")
+    if rc != 0:
+        err_tail = b"".join(stderr_chunks).decode("utf-8", errors="replace")[-400:]
+        raise RuntimeError(f"ffmpeg decode failed (rc={rc}): {err_tail}")
+    if not pcm_buf:
         raise RuntimeError("ffmpeg produced empty audio output")
-    return np.frombuffer(proc.stdout, dtype=np.float32).copy()
+    return np.frombuffer(pcm_buf, dtype=np.float32)
 
 
 def safe_unlink(path_str: str | None) -> None:
@@ -64,6 +151,33 @@ def safe_unlink(path_str: str | None) -> None:
         Path(path_str).unlink(missing_ok=True)
     except OSError:
         logger.warning("failed_to_remove_audio_file")
+
+
+def sweep_orphan_uploads(
+    uploads_dir: Path,
+    active_paths: set[str],
+    max_age_seconds: float = DEFAULT_ORPHAN_MAX_AGE_SECONDS,
+    now: float | None = None,
+) -> int:
+    """Remove stale files in uploads_dir not referenced by any job row."""
+    if not uploads_dir.exists():
+        return 0
+    ts = time.time() if now is None else now
+    removed = 0
+    for entry in uploads_dir.iterdir():
+        if not entry.is_file():
+            continue
+        try:
+            resolved = str(entry.resolve())
+            if resolved in active_paths:
+                continue
+            age = ts - entry.stat().st_mtime
+            if age >= max_age_seconds:
+                entry.unlink(missing_ok=True)
+                removed += 1
+        except OSError:
+            logger.warning("failed_to_sweep_orphan_upload")
+    return removed
 
 
 class LowMemoryGuard:
@@ -178,6 +292,7 @@ class TranscriptionWorker:
     def start(self) -> None:
         self.queue.requeue_stale_processing()
         self.queue.prune_expired(self.config.retention_seconds)
+        sweep_orphan_uploads(self.config.uploads_dir, self.queue.active_audio_paths())
         if self._thread and self._thread.is_alive():
             return
         self._stop_event.clear()
@@ -195,6 +310,7 @@ class TranscriptionWorker:
             now_mono = time.monotonic()
             if now_mono - last_prune >= 60.0:
                 self.queue.prune_expired(self.config.retention_seconds)
+                sweep_orphan_uploads(self.config.uploads_dir, self.queue.active_audio_paths())
                 last_prune = now_mono
 
             job = self.queue.claim_next()

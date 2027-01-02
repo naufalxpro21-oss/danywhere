@@ -7,6 +7,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
 import java.io.File
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
 data class FilterListSource(
@@ -61,7 +62,7 @@ class FilterListRepository(
             val file = customFile(url)
             if (file.exists() && file.length() > 0L) {
                 runCatching {
-                    builder.beginList("custom_${url.hashCode().toUInt().toString(16)}")
+                    builder.beginList("custom_${customUrlKey(url)}")
                     file.bufferedReader(Charsets.UTF_8).use { reader ->
                         builder.parseAll(reader.lineSequence())
                     }
@@ -120,9 +121,8 @@ class FilterListRepository(
 
         for (rawUrl in customUrls) {
             val url = rawUrl.trim()
-            if (!url.startsWith("http://", ignoreCase = true) &&
-                !url.startsWith("https://", ignoreCase = true)
-            ) {
+            if (!url.startsWith("https://", ignoreCase = true)) {
+                failed.add(url)
                 continue
             }
             val file = customFile(url)
@@ -134,7 +134,7 @@ class FilterListRepository(
             }
             if (file.exists() && file.length() > 0L) {
                 runCatching {
-                    builder.beginList("custom_${url.hashCode().toUInt().toString(16)}")
+                    builder.beginList("custom_${customUrlKey(url)}")
                     file.bufferedReader(Charsets.UTF_8).use { reader ->
                         builder.parseAll(reader.lineSequence())
                     }
@@ -158,15 +158,27 @@ class FilterListRepository(
     private fun downloadToFile(url: String, target: File): Boolean = runCatching {
         val req = Request.Builder()
             .url(url)
-            .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) Danywhere/0.1.10")
+            .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) Danywhere/0.1.13")
             .build()
         client.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) return@runCatching false
             val body = resp.body ?: return@runCatching false
             val tmp = File(target.parentFile, "${target.name}.tmp")
+            var totalBytes = 0L
             body.byteStream().use { input ->
                 tmp.outputStream().use { output ->
-                    input.copyTo(output)
+                    val buf = ByteArray(16 * 1024)
+                    while (true) {
+                        val read = input.read(buf)
+                        if (read <= 0) break
+                        totalBytes += read
+                        if (totalBytes > MAX_FILTER_LIST_BYTES) {
+                            output.close()
+                            tmp.delete()
+                            return@runCatching false
+                        }
+                        output.write(buf, 0, read)
+                    }
                 }
             }
             if (tmp.length() < 64L) {
@@ -180,7 +192,12 @@ class FilterListRepository(
 
     private fun listFile(id: String): File = File(dir, "$id.txt")
 
-    private fun customFile(url: String): File = File(dir, "custom_${url.hashCode().toUInt().toString(16)}.txt")
+    private fun customFile(url: String): File = File(dir, "custom_${customUrlKey(url)}.txt")
+
+    private fun customUrlKey(url: String): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(url.toByteArray(Charsets.UTF_8))
+        return digest.take(8).joinToString("") { "%02x".format(it) }
+    }
 
     private fun readMetaTimestamp(): Long = runCatching {
         if (!metaFile.exists()) return@runCatching 0L
@@ -196,6 +213,7 @@ class FilterListRepository(
 
     companion object {
         const val DEFAULT_REFRESH_INTERVAL_MS = 24L * 60L * 60L * 1000L
+        const val MAX_FILTER_LIST_BYTES = 20L * 1024L * 1024L
 
         val OFFICIAL_LISTS = listOf(
             FilterListSource(

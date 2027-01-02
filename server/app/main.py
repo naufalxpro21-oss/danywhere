@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hmac
 import logging
+import os
 import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -10,10 +11,17 @@ from typing import Any
 from fastapi import Depends, FastAPI, File, Header, HTTPException, UploadFile, status
 
 from .config import ServerConfig
-from .queue import JobQueue
+from .queue import JobProcessingError, JobQueue
 from .worker import TranscriptionWorker, safe_unlink
 
 logger = logging.getLogger("danywhere.api")
+
+ALLOWED_AUDIO_EXTENSIONS = {".opus", ".ogg", ".mp3", ".wav", ".m4a", ".flac", ".webm"}
+
+
+def _default_start_worker() -> bool:
+    raw = os.environ.get("DANYWHERE_START_WORKER", "true").strip().lower()
+    return raw not in {"0", "false", "no", "off"}
 
 
 def create_app(
@@ -61,37 +69,46 @@ def create_app(
         }
 
     @app.post("/v1/jobs", status_code=status.HTTP_202_ACCEPTED, dependencies=[Depends(require_api_key)])
-    async def create_job(file: UploadFile = File(...)) -> dict[str, str]:
+    def create_job(file: UploadFile = File(...)) -> dict[str, str]:
         job_id = uuid.uuid4().hex
-        suffix = Path(file.filename or "audio.opus").suffix[:12] or ".opus"
+        raw_suffix = Path(file.filename or "audio.opus").suffix.lower()
+        suffix = raw_suffix if raw_suffix else ".opus"
+        if suffix not in ALLOWED_AUDIO_EXTENSIONS:
+            file.file.close()
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Unsupported audio file extension",
+            )
         dest = cfg.uploads_dir / f"{job_id}{suffix}"
         total = 0
+        enqueued = False
         try:
             with dest.open("wb") as out:
                 while True:
-                    chunk = await file.read(1024 * 1024)
+                    chunk = file.file.read(1024 * 1024)
                     if not chunk:
                         break
                     total += len(chunk)
                     if total > cfg.max_upload_bytes:
-                        out.close()
-                        dest.unlink(missing_ok=True)
                         raise HTTPException(
                             status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
                             detail="Upload exceeds 90 MB limit",
                         )
                     out.write(chunk)
+
+            if total == 0:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Uploaded audio file is empty",
+                )
+
+            queue.enqueue(job_id=job_id, audio_path=str(dest))
+            enqueued = True
         finally:
-            await file.close()
+            file.file.close()
+            if not enqueued:
+                dest.unlink(missing_ok=True)
 
-        if total == 0:
-            dest.unlink(missing_ok=True)
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Uploaded audio file is empty",
-            )
-
-        queue.enqueue(job_id=job_id, audio_path=str(dest))
         logger.info("job_enqueued job_id=%s bytes=%d", job_id, total)
         return {"job_id": job_id}
 
@@ -105,7 +122,13 @@ def create_app(
 
     @app.delete("/v1/jobs/{job_id}", dependencies=[Depends(require_api_key)])
     def delete_job(job_id: str) -> dict[str, str]:
-        deleted = queue.delete(job_id)
+        try:
+            deleted = queue.delete(job_id)
+        except JobProcessingError:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Job is currently processing",
+            )
         if not deleted:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found")
         safe_unlink(deleted.audio_path)
@@ -115,4 +138,4 @@ def create_app(
     return app
 
 
-app = create_app(start_worker=False)
+app = create_app(start_worker=_default_start_worker())

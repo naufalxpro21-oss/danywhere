@@ -3,6 +3,7 @@ package dev.computindo.danywhere.sniffer
 import android.content.Context
 import dev.computindo.danywhere.download.FfmpegRunner
 import dev.computindo.danywhere.download.ParallelDownloader
+import dev.computindo.danywhere.download.network.SafeRedirectInterceptor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -14,7 +15,9 @@ object StreamDownloader {
     private const val EXPIRED_TOKEN_MESSAGE = "Token kedaluwarsa, putar ulang videonya"
 
     private val client = OkHttpClient.Builder()
-        .followRedirects(true)
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .addInterceptor(SafeRedirectInterceptor())
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .build()
